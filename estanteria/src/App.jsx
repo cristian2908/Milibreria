@@ -357,6 +357,7 @@ export default function App() {
         canUpload={!isCloud || cloudInfo.canUpload}
         token={usingApi ? getToken() : ''}
         categories={categories}
+        books={books || []}
       />
 
       {mode !== 'connecting' ? (

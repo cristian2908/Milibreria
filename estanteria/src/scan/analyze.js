@@ -2,6 +2,7 @@
 // 1) Dentro de un artifact de Claude: capacidad `sample` con imágenes.
 // 2) En tu servidor: POST /api/libros/analizar (la API usa OpenRouter gratis o Claude).
 import { buildScanPrompt, parseScan } from './prompt.js';
+import { LOMOS_PROMPT, parseLomos } from './lomos.js';
 
 import { avisarSiVencida } from '../auth/session.js';
 const API = import.meta.env.VITE_API_URL || '/api';
@@ -66,4 +67,29 @@ export async function analyzeCovers({ front, back }, { source, token, signal, ca
     throw Object.assign(new Error(`API ${r.status}`), { code });
   }
   return parseScan(await r.json());
+}
+
+/**
+ * Foto de una repisa → { libros: [...], lomos_contados }.
+ * photo: { blob, dataUrl } de la foto completa (ya reducida).
+ */
+export async function analyzeShelf(photo, { source, token, signal } = {}) {
+  if (source !== 'api') {
+    const sample = await getSample();
+    if (!sample) throw Object.assign(new Error('Lectura automática no disponible'), { code: 'unavailable' });
+    const res = await sample(LOMOS_PROMPT, { images: [photo.blob], modelTier: 'default', signal, cache: false });
+    return parseLomos(res.text);
+  }
+  const r = await fetch(`${API}/libros/analizar-lomos`, {
+    method: 'POST',
+    signal,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ foto: photo.dataUrl }),
+  });
+  if (!r.ok) {
+    avisarSiVencida(r);
+    const code = r.status === 429 ? 'rate_limited' : r.status === 503 ? 'unavailable' : 'failed';
+    throw Object.assign(new Error(`API ${r.status}`), { code });
+  }
+  return parseLomos(await r.json());
 }

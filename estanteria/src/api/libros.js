@@ -114,6 +114,7 @@ export function toLibroRow(b) {
     nota_resumen: b.note || '', notas: normNotes(b.notes), categorias: normCategories(b.categories), portada_url: b.cover || '', contraportada_url: b.backCover || '',
     portada_ratio: b.aspect || null, isbn: b.isbn || null, editorial: b.publisher || null,
     via_foto: !!b.viaFoto,
+    ...(b.spineColor ? { color_lomo: b.spineColor } : {}),
   };
 }
 

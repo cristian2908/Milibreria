@@ -131,12 +131,93 @@ function completarDesdeTexto(r) {
   return out;
 }
 
+// Copia de estanteria/src/scan/lomos.js (sin recorteLomo ni parseLomos) — mantener iguales
+const LOMOS_PROMPT = `Eres el asistente de catalogación de una biblioteca personal.
+Recibes UNA foto de una repisa o estantería con varios libros vistos por el LOMO.
+Identifica cada lomo, de izquierda a derecha (si hay varias repisas, de la de arriba a la de abajo), y responde SOLO con un objeto JSON, sin texto adicional:
+
+{
+  "libros": [
+    {
+      "titulo": string | null,      // como está impreso en el lomo; null si no se lee
+      "autor": string | null,       // solo si está impreso en el lomo
+      "editorial": string | null,   // solo si su nombre está impreso en el lomo
+      "texto_lomo": string,         // TODO el texto legible de ese lomo, tal cual, en orden
+      "legible": "si" | "parcial" | "no",
+      "caja": {"x": n, "y": n, "w": n, "h": n} | null   // rectángulo del lomo en la foto, valores 0–1 desde la esquina superior izquierda
+    }
+  ],
+  "lomos_contados": number          // cuántos lomos de libro ves en total, también los que no se leen
+}
+
+Reglas:
+- No inventes ni completes con lo que sepas del libro: si el autor no está impreso en el lomo, usa null aunque lo conozcas.
+- Si un lomo no se puede leer (borroso, tapado, muy delgado o con reflejo), inclúyelo igual con "legible": "no" y "titulo": null, para que el usuario le tome una foto aparte.
+- No incluyas objetos que no sean libros.
+- Máximo 80 libros.`;
+
+const foldLomo = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const LEGIBLE = ['si', 'parcial', 'no'];
+
+/** ¿Las palabras de `campo` están impresas en el lomo? (80 % de las palabras de 3+ letras) */
+function enLomo(campo, textoLomo) {
+  const c = foldLomo(campo).replace(/[^a-z0-9ñ ]+/g, ' ').trim();
+  const t = foldLomo(textoLomo).replace(/[^a-z0-9ñ ]+/g, ' ');
+  if (!c || !t.trim()) return false;
+  const palabras = c.match(/[a-z0-9ñ]{3,}/g);
+  if (!palabras) return t.replace(/\s+/g, '').includes(c.replace(/\s+/g, ''));
+  const set = new Set(t.match(/[a-z0-9ñ]{2,}/g) || []);
+  return palabras.filter((w) => set.has(w)).length / palabras.length >= 0.8;
+}
+
+function txt(v, max) {
+  return typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) || null : null;
+}
+
+/** Rectángulo de un lomo (puede ser muy delgado). */
+function cajaLomo(b) {
+  if (!b || typeof b !== 'object') return null;
+  const n = (v) => Number(v);
+  const box = { x: n(b.x), y: n(b.y), w: n(b.w), h: n(b.h) };
+  if (![box.x, box.y, box.w, box.h].every(Number.isFinite)) return null;
+  box.x = Math.min(1, Math.max(0, box.x)); box.y = Math.min(1, Math.max(0, box.y));
+  box.w = Math.min(box.w, 1 - box.x); box.h = Math.min(box.h, 1 - box.y);
+  return box.w >= 0.004 && box.h >= 0.02 ? box : null;
+}
+
+/**
+ * Limpia la respuesta del modelo. Autor y editorial que no aparecen en el texto del lomo
+ * se descartan (vienen de lo que el modelo "sabe", no de la foto); un título que no
+ * coincide con el lomo queda marcado para revisar.
+ */
+function limpiarLomos(raw) {
+  const lista = Array.isArray(raw?.libros) ? raw.libros.slice(0, 80) : [];
+  const libros = lista.map((l, i) => {
+    const texto = txt(l?.texto_lomo, 400) || '';
+    let legible = LEGIBLE.includes(l?.legible) ? l.legible : 'parcial';
+    let titulo = legible === 'no' ? null : txt(l?.titulo, 300);
+    let autor = txt(l?.autor, 300);
+    let editorial = txt(l?.editorial, 200);
+    let revisar = false;
+    if (autor && !enLomo(autor, texto)) autor = null;
+    if (editorial && !enLomo(editorial, texto)) editorial = null;
+    if (titulo && !enLomo(titulo, texto)) { revisar = true; if (legible === 'si') legible = 'parcial'; }
+    if (!titulo) legible = 'no';
+    return { pos: i, titulo, autor, editorial, texto_lomo: texto || null, legible, revisar, caja: cajaLomo(l?.caja) };
+  });
+  const contados = Number(raw?.lomos_contados);
+  return {
+    libros,
+    lomos_contados: Number.isFinite(contados) && contados >= libros.length ? Math.round(contados) : libros.length,
+  };
+}
+
 // ── Proveedores de lectura ─────────────────────────────────────────────
 class ErrorLectura extends Error {
   constructor(msg, status, codigo) { super(msg); this.status = status; this.codigo = codigo; }
 }
 
-async function leerConAnthropic(prompt, imgs) {
+async function leerConAnthropic(prompt, imgs, maxTokens = 1500) {
   const content = [
     ...imgs.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.mime, data: im.base64 } })),
     { type: 'text', text: prompt },
@@ -144,8 +225,8 @@ async function leerConAnthropic(prompt, imgs) {
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model: MODEL, max_tokens: 1500, messages: [{ role: 'user', content }] }),
-    signal: AbortSignal.timeout(45000),
+    body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, messages: [{ role: 'user', content }] }),
+    signal: AbortSignal.timeout(maxTokens > 1500 ? 90000 : 45000),
   });
   if (!r.ok) {
     console.error('anthropic:', r.status, (await r.text()).slice(0, 300));
@@ -156,7 +237,7 @@ async function leerConAnthropic(prompt, imgs) {
   return { datos: parseJson(text), proveedor: 'anthropic', modelo: MODEL };
 }
 
-async function leerConOpenRouter(prompt, imgs) {
+async function leerConOpenRouter(prompt, imgs, maxTokens = 1500) {
   const content = [
     { type: 'text', text: prompt },
     ...imgs.map((im) => ({ type: 'image_url', image_url: { url: `data:${im.mime};base64,${im.base64}` } })),
@@ -171,8 +252,8 @@ async function leerConOpenRouter(prompt, imgs) {
           authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
           'x-title': 'Mi Biblioteca',
         },
-        body: JSON.stringify({ model: modelo, temperature: 0, max_tokens: 1500, messages: [{ role: 'user', content }] }),
-        signal: AbortSignal.timeout(60000),
+        body: JSON.stringify({ model: modelo, temperature: 0, max_tokens: maxTokens, messages: [{ role: 'user', content }] }),
+        signal: AbortSignal.timeout(maxTokens > 1500 ? 120000 : 60000),
       });
       if (r.status === 429) {
         // límite de modelos gratuitos (por minuto o por día): otro modelo :free no lo evita
@@ -359,6 +440,29 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
     });
   });
 
+  // ── Leer varios libros de una foto de la repisa (lomos) ──────────────
+  app.post('/api/libros/analizar-lomos', auth, soloEditores, limiteLecturaMin, limiteLecturaDia, big, async (req, res) => {
+    const lista = proveedores();
+    if (!lista.length) return res.status(503).json({ error: 'La lectura con IA no está configurada', codigo: 'unavailable' });
+    const foto = parseDataUrl(req.body?.foto);
+    if (!foto) return res.status(400).json({ error: 'Falta la foto de la repisa' });
+    let ultimo = null;
+    for (const leer of lista) {
+      try {
+        const { datos, proveedor, modelo } = await leer(LOMOS_PROMPT, [foto], 6000);
+        return res.json({ ...limpiarLomos(datos), _proveedor: proveedor, _modelo: modelo });
+      } catch (e) {
+        ultimo = e;
+        console.error('analizar-lomos:', e.message);
+      }
+    }
+    const limitado = ultimo?.codigo === 'rate_limited';
+    res.status(limitado ? 429 : 502).json({
+      error: limitado ? 'Se alcanzó el límite de lecturas; intenta más tarde' : 'No se pudo leer la foto',
+      codigo: limitado ? 'rate_limited' : 'fallo',
+    });
+  });
+
   // ── ¿Con qué se leen las fotos? (para el texto de la interfaz) ──────
   app.get('/api/libros/analizar/estado', auth, (req, res) => {
     const lista = proveedores().map((f) => (f === leerConOpenRouter ? 'openrouter' : 'anthropic'));
@@ -389,4 +493,4 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
       res.status(500).json({ error: 'No se pudo guardar el libro' });
     }
   });
-}, { limpiarNotas, limpiarCategorias, completarDesdeTexto, isbnValido, respaldadoPorTexto, parseDataUrl, urlImagen, limitador, limpiarLibro, COLUMNAS_LIBRO, ESTADOS });
+}, { limpiarNotas, limpiarCategorias, completarDesdeTexto, limpiarLomos, enLomo, isbnValido, respaldadoPorTexto, parseDataUrl, urlImagen, limitador, limpiarLibro, COLUMNAS_LIBRO, ESTADOS });

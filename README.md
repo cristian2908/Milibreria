@@ -61,7 +61,8 @@ estanteria/                 Frontend React + Vite
   src/components/CategoryPicker.jsx  asignar y crear categorías
     bookshelf.css
   src/api/libros.js         adaptador fila PostgreSQL ↔ libro, crear/editar/eliminar
-  src/components/AddBookSheet.jsx  hoja "Agregar libro" (manual y con fotos)
+  src/components/AddBookSheet.jsx  hoja "Agregar libro" (con fotos, repisa y manual)
+  src/components/ShelfScan.jsx     pestaña "Repisa": varios lomos en una foto
   src/scan/                 recorte/reducción de fotos, instrucción y lectura con IA
   src/data/                 libros y portadas de demostración
 api/
@@ -189,7 +190,7 @@ contraportada al interior gira primero a la portada y después la abre.
 
 ## Agregar libros
 
-Botón **Agregar** en el encabezado → hoja con dos pestañas:
+Botón **Agregar** en el encabezado → hoja con tres pestañas:
 
 - **Con fotos:** foto de la portada (obligatoria) y de la contraportada (opcional),
   con la cámara del celular.
@@ -205,6 +206,15 @@ Botón **Agregar** en el encabezado → hoja con dos pestañas:
   Todo queda editable antes de guardar.
 - **Manual:** formulario con los mismos campos; portada y contraportada opcionales
   desde la galería.
+- **Repisa:** una sola foto de la repisa con los lomos a la vista → «Leer lomos con IA»
+  devuelve la lista de libros (título, y autor o editorial solo si están impresos en el
+  lomo). Cada fila muestra el recorte de su lomo y se puede editar o desmarcar. Los
+  títulos que ya están en la biblioteca llegan desmarcados; los que no coinciden con el
+  texto del lomo se marcan «Revisar», y los lomos ilegibles se cuentan aparte y no se
+  guardan (no se adivinan). Se pueden leer varias fotos seguidas: se suman a la lista.
+  Formato y estado de lectura se eligen para todos, y el color del lomo sale de la foto.
+  Servidor: `POST /api/libros/analizar-lomos` (mismos proveedores y límites que
+  `/analizar`).
 
 Al guardar, el libro entra al final del estante, el estante se desliza hasta él y lo
 saca para mostrar la portada. La portada define el alto y el color del lomo, y las
