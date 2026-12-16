@@ -61,9 +61,12 @@ contenido de `migrations/002_estanteria.sql` (o léelo con `fs.readFileSync`).
 ```js
 const CAMPOS_ESTANTE = ['portada_url', 'paginas', 'descripcion', 'color_lomo', 'portada_ratio', 'orden_estante'];
 
+const { urlImagen } = require('./estanteria-routes');
+
 function limpiarEstante(body) {
   const out = {};
-  if (typeof body.portada_url === 'string') out.portada_url = body.portada_url.slice(0, 500);
+  // solo /portadas/archivo.jpg o https sin comillas ni paréntesis (evita inyectar CSS o enlaces raros)
+  if (typeof body.portada_url === 'string') out.portada_url = urlImagen(body.portada_url);
   if (body.paginas != null) {
     const n = parseInt(body.paginas, 10);
     out.paginas = Number.isFinite(n) && n > 0 && n <= 5000 ? n : null;

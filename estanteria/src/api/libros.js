@@ -32,14 +32,24 @@ export function normNotes(v) {
     }));
 }
 
+/** URL de imagen segura para usar en CSS url("…"): solo rutas propias, https o fotos locales */
+export function safeImageUrl(v) {
+  const s = String(v || '');
+  if (/^\/(portadas|_blob)\/[\w./-]+$/.test(s) && !s.includes('..')) return s;
+  if (s.length <= 500 && /^https:\/\/[^\s"'()<>\\]+$/.test(s)) return s;
+  if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s)) return s;
+  if (/^blob:https?:\/\/[\w.:-]+\/[\w-]+$/.test(s)) return s;
+  return '';
+}
+
 /** Fila de PostgreSQL → libro de la estantería */
 export function fromLibro(row) {
   return {
     id: String(row.id),
     title: row.titulo || 'Sin título',
     author: row.autor || '',
-    cover: row.portada_url || '',
-    backCover: row.contraportada_url || '',
+    cover: safeImageUrl(row.portada_url),
+    backCover: safeImageUrl(row.contraportada_url),
     isbn: row.isbn || '',
     publisher: row.editorial || '',
     pages: row.paginas || null,

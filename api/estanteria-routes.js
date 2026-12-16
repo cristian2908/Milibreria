@@ -203,12 +203,56 @@ function proveedores() {
   return [hayOR && leerConOpenRouter, hayAN && leerConAnthropic].filter(Boolean);
 }
 
+// Firma real del archivo: el tipo que dice el data URL no basta (podría ser HTML o un script)
+const FIRMAS = {
+  jpeg: (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  png: (b) => b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  webp: (b) => b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP',
+};
+
 function parseDataUrl(dataUrl) {
-  const m = /^data:(image\/(jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+  const s = String(dataUrl || '');
+  if (s.length > MAX_IMG_BYTES * 1.4) return null;
+  const m = /^data:(image\/(jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(s);
   if (!m) return null;
   const buf = Buffer.from(m[3], 'base64');
-  if (!buf.length || buf.length > MAX_IMG_BYTES) return null;
+  if (!buf.length || buf.length > MAX_IMG_BYTES || !FIRMAS[m[2]](buf)) return null;
   return { mime: m[1], ext: m[2] === 'jpeg' ? 'jpg' : m[2], buf, base64: m[3] };
+}
+
+/** Límite de uso por usuario en memoria (sin dependencias). Se reinicia al reiniciar la API. */
+function limitador(max, ventanaMs) {
+  const usos = new Map();
+  return (req, res, next) => {
+    const clave = String(req.user?.id ?? req.ip);
+    const ahora = Date.now();
+    const lista = (usos.get(clave) || []).filter((t) => ahora - t < ventanaMs);
+    if (lista.length >= max) {
+      res.set('Retry-After', String(Math.ceil((ventanaMs - (ahora - lista[0])) / 1000)));
+      return res.status(429).json({ error: 'Demasiadas solicitudes seguidas; espera un momento', codigo: 'rate_limited' });
+    }
+    lista.push(ahora);
+    usos.set(clave, lista);
+    if (usos.size > 2000) for (const [k, v] of usos) if (!v.some((t) => ahora - t < ventanaMs)) usos.delete(k);
+    next();
+  };
+}
+
+/** Texto corto y limpio; números y booleanos pasan; objetos y arreglos se descartan. */
+function texto(v, max) {
+  if (v === null) return null;
+  if (typeof v === 'string') return v.replace(/\u0000/g, '').trim().slice(0, max);
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'boolean') return v;
+  return undefined;
+}
+
+/** Solo fotos propias (/portadas/archivo.jpg) o https sin comillas, espacios ni paréntesis */
+function urlImagen(v) {
+  const s = String(v || '');
+  if (/^\/portadas\/[\w.-]+$/.test(s)) return s;
+  if (s.length <= 500 && /^https:\/\/[^\s"'()<>\\]+$/.test(s)) return s;
+  return '';
 }
 
 function parseJson(text) {
@@ -220,13 +264,18 @@ function parseJson(text) {
 
 module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, puedeEditar = (req) => req.user?.rol !== 'lector' } = {}) {
   if (!auth) throw new Error('estanteria-routes: falta el middleware auth');
-  const big = express.json({ limit: '10mb' });
+  // El cuerpo se lee DESPUÉS de verificar el token: nadie sin sesión puede mandar 12 MB.
+  const big = express.json({ limit: '12mb' });
+  const limiteFotos = limitador(40, 60 * 60 * 1000);          // 40 fotos por hora
+  const limiteLecturaMin = limitador(8, 60 * 1000);           // 8 lecturas por minuto
+  const limiteLecturaDia = limitador(60, 24 * 60 * 60 * 1000); // 60 lecturas por día
+  const limiteCrear = limitador(60, 10 * 60 * 1000);          // 60 libros cada 10 min
 
   const soloEditores = (req, res, next) =>
     puedeEditar(req) ? next() : res.status(403).json({ error: 'Tu rol no puede agregar libros' });
 
   // ── Subir portada / contraportada ────────────────────────────────────
-  app.post('/api/portadas', big, auth, soloEditores, async (req, res) => {
+  app.post('/api/portadas', auth, soloEditores, limiteFotos, big, async (req, res) => {
     const img = parseDataUrl(req.body?.imagen);
     if (!img) return res.status(400).json({ error: 'Imagen inválida (JPEG/PNG/WebP, máx. 4 MB)' });
     try {
@@ -241,9 +290,9 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
   });
 
   // ── Leer datos de las fotos (OpenRouter gratis y/o Claude) ──────────
-  app.post('/api/libros/analizar', big, auth, soloEditores, async (req, res) => {
+  app.post('/api/libros/analizar', auth, soloEditores, limiteLecturaMin, limiteLecturaDia, big, async (req, res) => {
     const lista = proveedores();
-    if (!lista.length) return res.status(503).json({ error: 'Falta OPENROUTER_API_KEY o ANTHROPIC_API_KEY', codigo: 'unavailable' });
+    if (!lista.length) return res.status(503).json({ error: 'La lectura con IA no está configurada', codigo: 'unavailable' });
     const front = parseDataUrl(req.body?.portada);
     const back = req.body?.contraportada ? parseDataUrl(req.body.contraportada) : null;
     if (!front) return res.status(400).json({ error: 'Falta la foto de la portada' });
@@ -263,8 +312,12 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
         console.error('analizar:', e.message);
       }
     }
-    const status = ultimo?.codigo === 'rate_limited' ? 429 : 502;
-    res.status(status).json({ error: ultimo?.message || 'No se pudieron leer las fotos', codigo: ultimo?.codigo || 'fallo' });
+    // Al navegador solo va un mensaje general; el detalle del proveedor queda en el registro
+    const limitado = ultimo?.codigo === 'rate_limited';
+    res.status(limitado ? 429 : 502).json({
+      error: limitado ? 'Se alcanzó el límite de lecturas; intenta más tarde' : 'No se pudieron leer las fotos',
+      codigo: limitado ? 'rate_limited' : 'fallo',
+    });
   });
 
   // ── ¿Con qué se leen las fotos? (para el texto de la interfaz) ──────
@@ -279,18 +332,25 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
     'descripcion', 'paginas', 'portada_url', 'contraportada_url', 'portada_ratio', 'color_lomo',
     'formato', 'estado_lectura', 'nota_resumen', 'notas', 'categorias', 'isbn', 'editorial'];
 
-  app.post('/api/libros', express.json({ limit: '1mb' }), auth, soloEditores, async (req, res) => {
-    const b = req.body || {};
-    if (!String(b.titulo || '').trim()) return res.status(400).json({ error: 'El título es obligatorio' });
+  // Largo máximo de cada campo de texto; lo que no esté en COLS nunca llega a la base
+  // (usuario_id, id o leido_en enviados por el navegador se ignoran).
+  const LARGOS = { autor: 300, quien: 120, prio: 20, genero: 200, nota: 2000, descripcion: 4000, nota_resumen: 1500, editorial: 200 };
+
+  app.post('/api/libros', auth, soloEditores, limiteCrear, express.json({ limit: '1mb' }), async (req, res) => {
+    const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    if (typeof b.titulo !== 'string' || !b.titulo.trim()) return res.status(400).json({ error: 'El título es obligatorio' });
     const v = {
-      ...b,
-      titulo: String(b.titulo).trim().slice(0, 300),
+      ...Object.fromEntries(Object.entries(LARGOS).map(([k, max]) => [k, texto(b[k], max)])),
+      comprado: typeof b.comprado === 'boolean' ? b.comprado : undefined,
+      via_foto: typeof b.via_foto === 'boolean' ? b.via_foto : undefined,
+      color_lomo: typeof b.color_lomo === 'string' && /^#[0-9a-f]{6}$/i.test(b.color_lomo) ? b.color_lomo : undefined,
+      titulo: b.titulo.replace(/\u0000/g, '').trim().slice(0, 300),
       paginas: Number.isFinite(+b.paginas) && +b.paginas > 0 && +b.paginas <= 5000 ? Math.round(+b.paginas) : null,
       formato: b.formato === 'virtual' ? 'virtual' : 'fisico',
       estado_lectura: ['pendiente', 'leyendo', 'leido'].includes(b.estado_lectura) ? b.estado_lectura : 'pendiente',
       portada_ratio: +b.portada_ratio > 0.4 && +b.portada_ratio < 1.3 ? +b.portada_ratio : null,
-      portada_url: /^\/portadas\/[\w.-]+$|^https:\/\//.test(b.portada_url || '') ? b.portada_url : '',
-      contraportada_url: /^\/portadas\/[\w.-]+$|^https:\/\//.test(b.contraportada_url || '') ? b.contraportada_url : '',
+      portada_url: urlImagen(b.portada_url),
+      contraportada_url: urlImagen(b.contraportada_url),
       isbn: b.isbn ? String(b.isbn).replace(/[^\dX]/gi, '').slice(0, 13) : null,
       notas: b.notas !== undefined ? limpiarNotas(b.notas) : undefined,
       categorias: b.categorias !== undefined ? limpiarCategorias(b.categorias) : undefined,
@@ -304,10 +364,11 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
         `INSERT INTO libros (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING *`,
         vals
       );
-      res.status(201).json(rows[0]);
+      const { usuario_id, ...libro } = rows[0]; // la estantería no necesita saber de quién es
+      res.status(201).json(libro);
     } catch (e) {
       console.error('crear libro:', e.message);
       res.status(500).json({ error: 'No se pudo guardar el libro' });
     }
   });
-}, { limpiarNotas, limpiarCategorias, completarDesdeTexto, isbnValido, respaldadoPorTexto });
+}, { limpiarNotas, limpiarCategorias, completarDesdeTexto, isbnValido, respaldadoPorTexto, parseDataUrl, urlImagen, limitador });

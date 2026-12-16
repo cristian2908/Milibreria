@@ -41,9 +41,11 @@ api/
   migrations/004_agregar_con_fotos.sql  contraportada, ISBN, editorial
   migrations/005_notas.sql        lista de notas (JSONB) para el interior
   migrations/006_categorias.sql   categorías TEXT[] (+ migra `genero`), índice GIN
-  estanteria-routes.js            subir fotos, leerlas con Claude, crear libro
+  estanteria-routes.js            subir fotos, leerlas con IA, crear libro (con límites de uso)
   CAMBIOS-index.md                qué tocar en api/index.js y Nginx
 docs/CLAUDE-estanteria.md   bloque para añadir a tu CLAUDE.md
+DESPLIEGUE.md               guía para Claude Code en el servidor: instalar la estantería
+SEGURIDAD.md                guía para Claude Code en el servidor: revisar los 20 puntos de seguridad
 ```
 
 ## Menú flotante

@@ -163,3 +163,8 @@ En pocas líneas:
   **Agregar → Con fotos**, tomar portada y contraportada, revisar que se recorten y pulsar
   «Leer con IA».
 - Cómo volver atrás: restaurar las copias `.bak-…`, el `dist` anterior, y reiniciar.
+
+### 11. Después: seguridad
+
+Cuando la estantería funcione, sigue `SEGURIDAD.md` (revisión de los 20 puntos de seguridad
+del servidor; primero solo mira y luego propone cada arreglo con un sí).
