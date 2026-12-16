@@ -35,7 +35,10 @@ export function layoutShelf(books, coverWidth, gap = 2) {
   let maxH = 0;
   const slots = books.map((b) => {
     const h = bookHeight(coverWidth, b.aspect);
-    const t = bookThickness(b.pages, coverWidth);
+    // con foto del lomo, el grosor sale de su proporción real; si no, de las páginas
+    const t = b.spineAspect > 0.02 && b.spineAspect < 0.6
+      ? Math.round(clamp(h * b.spineAspect, 8, coverWidth * 0.42))
+      : bookThickness(b.pages, coverWidth);
     const slot = { id: b.id, x, width: t, height: h };
     x += t + gap;
     maxH = Math.max(maxH, h);

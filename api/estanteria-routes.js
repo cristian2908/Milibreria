@@ -78,6 +78,29 @@ Lee lo que está impreso y responde SOLO con un objeto JSON, sin texto adicional
 Los recortes son el rectángulo del libro dentro de cada imagen, valores 0–1 desde la esquina superior izquierda.
 Reglas: no inventes datos que no se vean ni completes con lo que sepas del libro; usa null. Si la foto ya está recortada al libro, el recorte es {"x":0,"y":0,"w":1,"h":1}.`;
 
+// Copia de estanteria/src/scan/prompt.js (SHELF_PROMPT) — mantener iguales
+const SHELF_PROMPT = `Eres el asistente de catalogación de una biblioteca personal.
+Recibes UNA foto de un estante o de una pila de libros en la que se ven los LOMOS.
+Lee cada lomo y responde SOLO con un objeto JSON, sin texto adicional:
+
+{
+  "libros": [
+    {
+      "titulo": string,                          // tal como está impreso en el lomo
+      "autor": string | null,                    // como aparece en el lomo; null si no se ve
+      "editorial": string | null,                // nombre o logo legible de la editorial; null si no se ve
+      "caja": {"x": n, "y": n, "w": n, "h": n},  // rectángulo de ESE lomo completo (de borde a borde y de la cabeza al pie), valores 0–1 desde la esquina superior izquierda de la imagen
+      "categorias": string[],                    // 0 a 2 de la lista dada; [] si no estás seguro
+      "confianza": "alta" | "media" | "baja"
+    }
+  ]
+}
+
+Reglas:
+- Un elemento por lomo, en orden de izquierda a derecha (de arriba abajo si los libros están acostados).
+- Lee solo lo que está impreso en cada lomo: no completes con lo que sepas del libro. Si un lomo no se puede leer, no lo incluyas.
+- Cada caja cubre solo su lomo: las cajas de lomos vecinos no se superponen.`;
+
 // Copia de estanteria/src/scan/completar.js — mantener iguales
 const foldTxt = (x) => String(x ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function respaldadoPorTexto(desc, texto) {
@@ -136,7 +159,7 @@ class ErrorLectura extends Error {
   constructor(msg, status, codigo) { super(msg); this.status = status; this.codigo = codigo; }
 }
 
-async function leerConAnthropic(prompt, imgs) {
+async function leerConAnthropic(prompt, imgs, { maxTokens = 2000 } = {}) {
   const content = [
     ...imgs.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.mime, data: im.base64 } })),
     { type: 'text', text: prompt },
@@ -144,7 +167,7 @@ async function leerConAnthropic(prompt, imgs) {
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model: MODEL, max_tokens: 1500, messages: [{ role: 'user', content }] }),
+    body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, messages: [{ role: 'user', content }] }),
     signal: AbortSignal.timeout(45000),
   });
   if (!r.ok) {
@@ -153,10 +176,10 @@ async function leerConAnthropic(prompt, imgs) {
   }
   const data = await r.json();
   const text = (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
-  return { datos: parseJson(text), proveedor: 'anthropic', modelo: MODEL };
+  return { datos: extraerJson(text), proveedor: 'anthropic', modelo: MODEL };
 }
 
-async function leerConOpenRouter(prompt, imgs) {
+async function leerConOpenRouter(prompt, imgs, { maxTokens = 2000 } = {}) {
   const content = [
     { type: 'text', text: prompt },
     ...imgs.map((im) => ({ type: 'image_url', image_url: { url: `data:${im.mime};base64,${im.base64}` } })),
@@ -171,7 +194,13 @@ async function leerConOpenRouter(prompt, imgs) {
           authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
           'x-title': 'Mi Biblioteca',
         },
-        body: JSON.stringify({ model: modelo, temperature: 0, max_tokens: 1500, messages: [{ role: 'user', content }] }),
+        // los modelos que razonan (p. ej. Nova 2 Lite) gastan tokens antes de responder:
+        // se pide razonamiento corto y no devuelto, y hay margen para el JSON
+        body: JSON.stringify({
+          model: modelo, temperature: 0, max_tokens: maxTokens + 2000,
+          reasoning: { effort: 'low', exclude: true },
+          messages: [{ role: 'user', content }],
+        }),
         signal: AbortSignal.timeout(60000),
       });
       if (r.status === 429) {
@@ -184,8 +213,16 @@ async function leerConOpenRouter(prompt, imgs) {
       if (data.error) { ultimo = new ErrorLectura(data.error.message || 'OpenRouter', 502, 'fallo'); console.error('openrouter:', modelo, data.error.message); continue; }
       const text = data.choices?.[0]?.message?.content;
       const plano = Array.isArray(text) ? text.map((c) => c.text || '').join('') : String(text || '');
-      if (!plano.trim()) { ultimo = new ErrorLectura('Respuesta vacía', 502, 'fallo'); continue; }
-      return { datos: parseJson(plano), proveedor: 'openrouter', modelo: data.model || modelo };
+      if (!plano.trim()) { ultimo = new ErrorLectura('Respuesta vacía', 502, 'fallo'); console.error('openrouter:', modelo, 'vacía', data.choices?.[0]?.finish_reason); continue; }
+      let datos;
+      try { datos = extraerJson(plano); } catch (e) {
+        // respuesta cortada o sin JSON: se prueba el siguiente modelo
+        ultimo = new ErrorLectura(`JSON inválido (${data.choices?.[0]?.finish_reason || '?'})`, 502, 'fallo');
+        console.error('openrouter:', modelo, ultimo.message);
+        continue;
+      }
+      if (data.choices?.[0]?.finish_reason === 'length') console.error('openrouter:', modelo, 'respuesta cortada; se usó lo completo');
+      return { datos, proveedor: 'openrouter', modelo: data.model || modelo };
     } catch (e) {
       if (e.codigo === 'rate_limited') throw e;
       ultimo = e; console.error('openrouter:', modelo, e.message);
@@ -255,17 +292,71 @@ function urlImagen(v) {
   return '';
 }
 
-function parseJson(text) {
+// Copia de estanteria/src/scan/json.js — mantener iguales
+function extraerJson(text) {
+  if (text && typeof text === 'object') return text;
   const s = String(text || '');
-  const a = s.indexOf('{'), b = s.lastIndexOf('}');
-  if (a < 0 || b < a) throw new Error('Respuesta sin JSON');
-  return JSON.parse(s.slice(a, b + 1));
+  const a = s.indexOf('{');
+  if (a < 0) throw new Error('Respuesta sin JSON');
+  const b = s.lastIndexOf('}');
+  if (b > a) { try { return JSON.parse(s.slice(a, b + 1)); } catch { /* se intenta reparar */ } }
+
+  // Recorre la respuesta y anota dónde termina cada objeto o lista completos
+  const pila = [], cortes = [];
+  let enTexto = false, escape = false;
+  for (let i = a; i < s.length; i++) {
+    const ch = s[i];
+    if (enTexto) {
+      if (escape) escape = false;
+      else if (ch === '\\') escape = true;
+      else if (ch === '"') enTexto = false;
+      continue;
+    }
+    if (ch === '"') enTexto = true;
+    else if (ch === '{' || ch === '[') pila.push(ch);
+    else if (ch === '}' || ch === ']') {
+      pila.pop();
+      if (!pila.length) { try { return JSON.parse(s.slice(a, i + 1)); } catch { break; } }
+      cortes.push({ fin: i + 1, pila: pila.slice() });
+    }
+  }
+  const cierra = (p) => p.slice().reverse().map((c) => (c === '{' ? '}' : ']')).join('');
+  // a) cortada dentro de un texto (p. ej. texto_visible, que va al final): se cierra el texto
+  if (enTexto) {
+    const base = s.slice(a).replace(/\\+$/, '');
+    try { return JSON.parse(base + '"' + cierra(pila)); } catch { /* sigue */ }
+  }
+  // b) se vuelve al último objeto o lista completos y se cierra lo que quedó abierto
+  for (let k = cortes.length - 1; k >= 0 && k >= cortes.length - 80; k--) {
+    try { return JSON.parse(s.slice(a, cortes[k].fin) + cierra(cortes[k].pila)); } catch { /* el anterior */ }
+  }
+  throw new Error('JSON incompleto');
+}
+
+/** Lomos leídos de la foto del estante: solo texto corto y cajas numéricas. */
+function limpiarLomos(datos) {
+  const lista = Array.isArray(datos) ? datos : Array.isArray(datos?.libros) ? datos.libros : [];
+  const num = (v) => (v !== null && v !== '' && Number.isFinite(+v) ? Math.min(1, Math.max(0, +v)) : null);
+  const corto = (v, max) => (typeof v === 'string' || typeof v === 'number' ? String(v).replace(/\u0000/g, '').replace(/\s+/g, ' ').trim().slice(0, max) || null : null);
+  return lista.slice(0, 60).map((l) => {
+    const c = l?.caja && typeof l.caja === 'object' ? l.caja : null;
+    const caja = c && ['x', 'y', 'w', 'h'].every((k) => num(c[k]) !== null)
+      ? { x: num(c.x), y: num(c.y), w: num(c.w), h: num(c.h) } : null;
+    return {
+      titulo: corto(l?.titulo, 300),
+      autor: corto(l?.autor, 300),
+      editorial: corto(l?.editorial, 200),
+      caja,
+      categorias: limpiarCategorias(l?.categorias).slice(0, 3),
+      confianza: ['alta', 'media', 'baja'].includes(l?.confianza) ? l.confianza : 'media',
+    };
+  }).filter((l) => l.titulo);
 }
 
 // ── Validación de un libro (crear y editar) ─────────────────────────────
 // Solo estas columnas llegan a la base; usuario_id, id y leido_en del navegador se ignoran.
 const COLUMNAS_LIBRO = ['titulo', 'autor', 'quien', 'prio', 'genero', 'nota', 'comprado', 'via_foto',
-  'descripcion', 'paginas', 'portada_url', 'contraportada_url', 'portada_ratio', 'color_lomo', 'orden_estante',
+  'descripcion', 'paginas', 'portada_url', 'contraportada_url', 'portada_ratio', 'color_lomo', 'color_tinta', 'lomo_url', 'orden_estante',
   'formato', 'estado_lectura', 'nota_resumen', 'notas', 'categorias', 'isbn', 'editorial'];
 const LARGOS = { autor: 300, quien: 120, prio: 20, genero: 200, nota: 2000, descripcion: 4000, nota_resumen: 1500, editorial: 200 };
 const ESTADOS = ['pendiente', 'leyendo', 'leido'];
@@ -283,9 +374,9 @@ function limpiarLibro(b, { parcial = false } = {}) {
   }
   if (tiene('comprado')) v.comprado = typeof b.comprado === 'boolean' ? b.comprado : undefined;
   if (tiene('via_foto')) v.via_foto = typeof b.via_foto === 'boolean' ? b.via_foto : undefined;
-  if (tiene('color_lomo')) {
-    v.color_lomo = typeof b.color_lomo === 'string' && /^#[0-9a-f]{6}$/i.test(b.color_lomo) ? b.color_lomo
-      : b.color_lomo === '' ? '' : undefined;
+  for (const k of ['color_lomo', 'color_tinta']) {
+    if (tiene(k)) v[k] = typeof b[k] === 'string' && /^#[0-9a-f]{6}$/i.test(b[k]) ? b[k].toLowerCase()
+      : b[k] === '' || b[k] == null ? '' : undefined;
   }
   if (tiene('paginas')) v.paginas = Number.isFinite(+b.paginas) && +b.paginas > 0 && +b.paginas <= 5000 ? Math.round(+b.paginas) : null;
   if (tiene('orden_estante')) v.orden_estante = Number.isInteger(+b.orden_estante) && b.orden_estante !== null && b.orden_estante !== '' ? +b.orden_estante : null;
@@ -294,6 +385,7 @@ function limpiarLibro(b, { parcial = false } = {}) {
   if (tiene('portada_ratio')) v.portada_ratio = +b.portada_ratio > 0.4 && +b.portada_ratio < 1.3 ? +b.portada_ratio : null;
   if (tiene('portada_url')) v.portada_url = urlImagen(b.portada_url);
   if (tiene('contraportada_url')) v.contraportada_url = urlImagen(b.contraportada_url);
+  if (tiene('lomo_url')) v.lomo_url = urlImagen(b.lomo_url);
   if (tiene('isbn')) v.isbn = b.isbn ? String(b.isbn).replace(/[^\dX]/gi, '').slice(0, 13) || null : null;
   if (tiene('notas')) v.notas = b.notas !== undefined ? limpiarNotas(b.notas) : undefined;
   if (tiene('categorias')) v.categorias = b.categorias !== undefined ? limpiarCategorias(b.categorias) : undefined;
@@ -333,8 +425,25 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
     const lista = proveedores();
     if (!lista.length) return res.status(503).json({ error: 'La lectura con IA no está configurada', codigo: 'unavailable' });
     const front = parseDataUrl(req.body?.portada);
-    const back = req.body?.contraportada ? parseDataUrl(req.body.contraportada) : null;
-    if (!front) return res.status(400).json({ error: 'Falta la foto de la portada' });
+    const lomos = req.body?.modo === 'lomos';
+    const back = !lomos && req.body?.contraportada ? parseDataUrl(req.body.contraportada) : null;
+    if (!front) return res.status(400).json({ error: lomos ? 'Falta la foto del estante' : 'Falta la foto de la portada' });
+
+    if (lomos) {
+      const prompt = SHELF_PROMPT + `\n\nCategorías existentes: ${limpiarCategorias(req.body?.categorias).join(' | ') || '(ninguna)'}.`;
+      let ultimo = null;
+      for (const leer of lista) {
+        try {
+          const { datos, proveedor, modelo } = await leer(prompt, [front], { maxTokens: 4000 });
+          return res.json({ libros: limpiarLomos(datos), _proveedor: proveedor, _modelo: modelo });
+        } catch (e) { ultimo = e; console.error('analizar lomos:', e.message); }
+      }
+      const limitado = ultimo?.codigo === 'rate_limited';
+      return res.status(limitado ? 429 : 502).json({
+        error: limitado ? 'Se alcanzó el límite de lecturas; intenta más tarde' : 'No se pudieron leer los lomos',
+        codigo: limitado ? 'rate_limited' : 'fallo',
+      });
+    }
 
     const prompt = SCAN_PROMPT +
       `\n\nCategorías existentes: ${limpiarCategorias(req.body?.categorias).join(' | ') || '(ninguna)'}.` +
@@ -389,4 +498,4 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
       res.status(500).json({ error: 'No se pudo guardar el libro' });
     }
   });
-}, { limpiarNotas, limpiarCategorias, completarDesdeTexto, isbnValido, respaldadoPorTexto, parseDataUrl, urlImagen, limitador, limpiarLibro, COLUMNAS_LIBRO, ESTADOS });
+}, { limpiarNotas, limpiarCategorias, completarDesdeTexto, isbnValido, respaldadoPorTexto, parseDataUrl, urlImagen, limitador, limpiarLibro, COLUMNAS_LIBRO, ESTADOS, extraerJson, limpiarLomos, SHELF_PROMPT });

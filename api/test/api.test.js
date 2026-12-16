@@ -142,9 +142,19 @@ test('instalación nueva: login, roles, libros propios y usuarios', opciones, as
       titulo: 'El diseño industrial reconsiderado', autor: 'Tomás Maldonado', descripcion: '', paginas: null, formato: 'fisico',
       estado_lectura: 'leyendo', nota_resumen: '', notas: [{ id: 'a1', text: 'p. 12', page: '12' }], categorias: ['Diseño'],
       portada_url: '', contraportada_url: '', portada_ratio: null, isbn: null, editorial: 'Gustavo Gili', via_foto: false,
+      color_lomo: '#EDECEB', color_tinta: '#2b353b', lomo_url: '/portadas/lomo-1.jpg',
     } });
     assert.equal(completo.status, 201, completo.texto);
     assert.equal(completo.json.notas[0].text, 'p. 12');
+    // el lomo de la foto del estante: foto y colores originales
+    assert.equal(completo.json.color_lomo, '#edeceb');
+    assert.equal(completo.json.color_tinta, '#2b353b');
+    assert.equal(completo.json.lomo_url, '/portadas/lomo-1.jpg');
+    const raro = await api('PUT', `/api/libros/${completo.json.id}`, { token: tokens.ana, body: { color_tinta: 'red;x', lomo_url: 'javascript:alert(1)' } });
+    assert.equal(raro.status, 200, raro.texto);
+    const visto = (await api('GET', `/api/libros/${completo.json.id}`, { token: tokens.ana })).json;
+    assert.equal(visto.color_tinta, '#2b353b'); // un color inválido no se guarda
+    assert.equal(visto.lomo_url, '');             // una URL no permitida queda vacía
     assert.equal((await api('DELETE', `/api/libros/${completo.json.id}`, { token: tokens.ana })).status, 200);
   });
 
@@ -265,6 +275,26 @@ test('servidor existente: tabla de usuarios propia, roles con otro nombre y hash
     const cfg = leerConfig({ JWT_SECRET: SECRETO, USUARIOS_TABLA: 'no_existe' });
     await assert.rejects(crearTablasBase(db.pool, cfg), /No existe la tabla de usuarios "no_existe"/);
   });
+});
+
+test('lectura con IA: JSON cortado y lomos del estante', () => {
+  const { extraerJson, limpiarLomos } = require('../estanteria-routes');
+  assert.deepEqual(extraerJson('```json\n{"a":1}\n```'), { a: 1 });
+  // cortada por el límite de tokens dentro del último texto
+  assert.equal(extraerJson('{"titulo":"X","recorte":{"x":0},"texto_visible":"hola mun').texto_visible, 'hola mun');
+  // cortada a mitad de un libro: se conservan los completos
+  const r = extraerJson('{"libros":[{"titulo":"A","caja":{"x":0.1}},{"titulo":"B","caja":{"x":0.2}},{"titulo":"C","ca');
+  assert.deepEqual(r.libros.map((l) => l.titulo), ['A', 'B']);
+  assert.throws(() => extraerJson('sin json'));
+  const l = limpiarLomos({ libros: [
+    { titulo: '  Hiperespacio ', autor: 'Michio Kaku', caja: { x: '0.83', y: 0.28, w: 0.1, h: 0.44 }, categorias: ['Ciencia', 3], confianza: 'alta' },
+    { titulo: 1984, caja: { x: 'a', y: 0, w: 1, h: 1 } },
+    { titulo: '', autor: 'nadie' },
+  ] });
+  assert.equal(l.length, 2);
+  assert.deepEqual(l[0], { titulo: 'Hiperespacio', autor: 'Michio Kaku', editorial: null, caja: { x: 0.83, y: 0.28, w: 0.1, h: 0.44 }, categorias: ['Ciencia'], confianza: 'alta' });
+  assert.equal(l[1].titulo, '1984');
+  assert.equal(l[1].caja, null);
 });
 
 test('configuración: secreto corto o nombres raros no arrancan', () => {

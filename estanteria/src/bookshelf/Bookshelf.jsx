@@ -49,7 +49,7 @@ export default function Bookshelf({ books, onSelectionChange, coverWidth: fixedW
   }, [fixedWidth]);
 
   const withAspect = useMemo(
-    () => books.map((b) => ({ ...b, aspect: infos[b.id]?.aspect || b.aspect })),
+    () => books.map((b) => ({ ...b, aspect: infos[b.id]?.aspect || b.aspect, spineAspect: infos[b.id]?.spineAspect || null })),
     [books, infos]
   );
   const { slots, totalWidth, maxHeight } = useMemo(

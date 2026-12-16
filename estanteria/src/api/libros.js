@@ -56,6 +56,8 @@ export function fromLibro(row) {
     pages: row.paginas || null,
     description: row.descripcion || '',
     spineColor: row.color_lomo || '',
+    spineInk: row.color_tinta || '',
+    spine: safeImageUrl(row.lomo_url),
     aspect: row.portada_ratio || null,
     format: normFormat(row.formato),
     readStatus: normStatus(row.estado_lectura),
@@ -113,7 +115,7 @@ export function toLibroRow(b) {
     paginas: b.pages || null, formato: b.format, estado_lectura: b.readStatus,
     nota_resumen: b.note || '', notas: normNotes(b.notes), categorias: normCategories(b.categories), portada_url: b.cover || '', contraportada_url: b.backCover || '',
     portada_ratio: b.aspect || null, isbn: b.isbn || null, editorial: b.publisher || null,
-    via_foto: !!b.viaFoto,
+    via_foto: !!b.viaFoto, color_lomo: b.spineColor || '', color_tinta: b.spineInk || '', lomo_url: b.spine || '',
   };
 }
 
@@ -132,6 +134,7 @@ export async function createLibro(book, token) {
   const body = { ...book };
   if (body.cover?.startsWith('data:')) body.cover = await uploadImagen(body.cover, token);
   if (body.backCover?.startsWith('data:')) body.backCover = await uploadImagen(body.backCover, token);
+  if (body.spine?.startsWith('data:')) body.spine = await uploadImagen(body.spine, token);
   const res = await fetch(`${API}/libros`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...auth(token) },

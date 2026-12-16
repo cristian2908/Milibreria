@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { sampleSpineColor, colorFromString, parseColor, readableText } from './color.js';
+import { sampleSpineColor, colorFromString, parseColor, readableText, contrast } from './color.js';
 
 const cache = new Map();
-const keyOf = (b) => `${b.cover || ''}|${b.spineColor || ''}|${b.title}`;
+const keyOf = (b) => `${b.cover || ''}|${b.spine || ''}|${b.spineColor || ''}|${b.spineInk || ''}|${b.title}`;
 
 /**
  * Carga todas las portadas y devuelve { [id]: { aspect, spine, text, ready } }.
@@ -44,31 +44,44 @@ function initial(books) {
   return out;
 }
 
-function loadInfo(book) {
+function loadImage(src) {
   return new Promise((resolve) => {
-    if (!book.cover) return resolve({ ...fallback(book), ready: true });
+    if (!src) return resolve(null);
     const img = new Image();
     img.crossOrigin = 'anonymous'; // portadas de otro dominio necesitan CORS para leer el color
     img.decoding = 'async';
-    img.onload = () => {
-      let spine = parseColor(book.spineColor);
-      if (!spine) {
-        try { spine = sampleSpineColor(img); } catch { spine = null; }
-      }
-      spine = spine || colorFromString(book.title);
-      resolve({
-        aspect: book.aspect || img.naturalWidth / img.naturalHeight,
-        spine,
-        text: readableText(spine),
-        ready: true,
-      });
-    };
-    img.onerror = () => resolve({ ...fallback(book), ready: true, broken: true });
-    img.src = book.cover;
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
   });
+}
+
+async function loadInfo(book) {
+  const [img, lomo] = await Promise.all([loadImage(book.cover), loadImage(book.spine)]);
+  // proporción real del lomo (ancho/alto) cuando hay foto del lomo: define el grosor
+  const spineAspect = lomo && lomo.naturalHeight ? lomo.naturalWidth / lomo.naturalHeight : null;
+  if (!img) return { ...fallback(book), spineAspect, ready: true, broken: !!book.cover };
+  let spine = parseColor(book.spineColor);
+  if (!spine) {
+    try { spine = sampleSpineColor(img); } catch { spine = null; }
+  }
+  spine = spine || colorFromString(book.title);
+  return {
+    aspect: book.aspect || img.naturalWidth / img.naturalHeight,
+    spine,
+    spineAspect,
+    text: tinta(book, spine),
+    ready: true,
+  };
 }
 
 function fallback(book) {
   const spine = parseColor(book.spineColor) || colorFromString(book.title);
-  return { aspect: book.aspect, spine, text: readableText(spine), ready: false };
+  return { aspect: book.aspect, spine, text: tinta(book, spine), ready: false };
+}
+
+/** Color del texto: el del lomo original (si se guardó y se lee sobre el fondo) o uno legible. */
+function tinta(book, spine) {
+  const ink = parseColor(book.spineInk);
+  return ink && contrast(ink, spine) >= 2.2 ? ink : readableText(spine);
 }

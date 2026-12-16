@@ -189,7 +189,7 @@ contraportada al interior gira primero a la portada y después la abre.
 
 ## Agregar libros
 
-Botón **Agregar** en el encabezado → hoja con dos pestañas:
+Botón **Agregar** en el encabezado → hoja con tres pestañas:
 
 - **Con fotos:** foto de la portada (obligatoria) y de la contraportada (opcional),
   con la cámara del celular.
@@ -203,6 +203,16 @@ Botón **Agregar** en el encabezado → hoja con dos pestañas:
      se valida el **ISBN por su dígito de control** y se completan las páginas si
      estaban impresas.
   Todo queda editable antes de guardar.
+- **Estante:** una sola foto del estante con los lomos de frente agrega **varios libros a la vez**.
+  1. La IA lee cada lomo (título, autor, editorial) y devuelve dónde está en la foto.
+  2. En el navegador se ajustan los bordes de cada lomo a la foto, se corrige el balance
+     de blancos de la foto completa y se **recorta el lomo tal como se ve**. De ese recorte
+     salen el color de fondo y el color del título (`scan/lomos.js`).
+  3. Lista para revisar: cada lomo con su miniatura y sus colores, títulos editables, los que
+     ya están en la biblioteca vienen desmarcados. «Agregar N libros» los guarda uno a uno.
+  En la estantería, el lomo muestra la **foto real** (su proporción define el grosor) y, si no
+  hay portada, la portada se dibuja con los colores del lomo. En el servidor se guardan en
+  `lomo_url`, `color_lomo` y `color_tinta` (migración 007).
 - **Manual:** formulario con los mismos campos; portada y contraportada opcionales
   desde la galería.
 

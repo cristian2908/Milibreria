@@ -4,6 +4,7 @@ import { fileToImage, renderImage, normalizeBox, imageDataOf } from '../scan/ima
 import { loadOpenCVFrom, detectBook } from '../scan/cvcrop.js';
 import { analyzeCovers, scanInfo } from '../scan/analyze.js';
 import CategoryPicker from './CategoryPicker.jsx';
+import ShelfScan from './ShelfScan.jsx';
 import { cleanCategory } from '../search.js';
 import { PUBLIC_URL, IN_CLAUDE, OPENCV_URLS } from '../config.js';
 import { useI18n } from '../i18n.jsx';
@@ -18,7 +19,7 @@ const EMPTY = {
  *  - Manual: formulario (+ portada/contraportada opcionales desde la galería)
  *  - Con fotos: foto de portada y contraportada → lectura con IA → revisar → guardar
  */
-export default function AddBookSheet({ open, onClose, onSave, source, token, categories = [], canUpload = true }) {
+export default function AddBookSheet({ open, onClose, onSave, source, token, categories = [], canUpload = true, existingTitles = [] }) {
   const { t, lang } = useI18n();
   const [mode, setMode] = useState('fotos');
   const [form, setForm] = useState(EMPTY);
@@ -111,6 +112,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
   useEffect(() => {
     if (!open) return undefined;
     const onPaste = (e) => {
+      if (mode === 'estante') return;
       const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
       if (!item) return;
       e.preventDefault();
@@ -118,7 +120,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [open, front]);
+  }, [open, front, mode]);
 
   const runScan = async () => {
     if (!front) return;
@@ -164,6 +166,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
 
   const submit = async (e) => {
     e.preventDefault();
+    if (mode === 'estante') return; // la foto del estante guarda con su propio botón
     if (!form.title.trim()) { setErr(t('sheet.titleRequired')); titleRef.current?.focus(); return; }
     setSaving(true); setErr('');
     const pages = parseInt(form.pages, 10);
@@ -197,6 +200,13 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
   if (!open) return null;
 
   const photoMode = mode === 'fotos';
+  const tabs = (
+    <div className="seg tabs" role="tablist">
+      {[['fotos', 'sheet.tabPhotos'], ['estante', 'sheet.tabShelf'], ['manual', 'sheet.tabManual']].map(([k, label]) => (
+        <button key={k} type="button" role="tab" aria-selected={mode === k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{t(label)}</button>
+      ))}
+    </div>
+  );
   const hasQuads = !!(front?.quad || back?.quad);
   const hasBoxes = hasQuads || !!(front?.box || back?.box);
   const finding = front?.crop === 'buscando' || back?.crop === 'buscando';
@@ -212,11 +222,17 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
           </button>
         </header>
 
+        {mode === 'estante' ? (
+          <ShelfScan
+            tabs={tabs} PhotoTile={PhotoTile}
+            onSave={(b) => onSave(canUpload ? b : { ...b, spine: '' })}
+            onDone={() => { reset(); onClose(); }}
+            onCancel={() => { reset(); onClose(); }}
+            source={source} token={token} categories={categories} existingTitles={existingTitles} canScan={canScan}
+          />
+        ) : (<>
         <div className="sheet-body">
-          <div className="seg tabs" role="tablist">
-            <button type="button" role="tab" aria-selected={photoMode} className={photoMode ? 'on' : ''} onClick={() => setMode('fotos')}>{t('sheet.tabPhotos')}</button>
-            <button type="button" role="tab" aria-selected={!photoMode} className={!photoMode ? 'on' : ''} onClick={() => setMode('manual')}>{t('sheet.tabManual')}</button>
-          </div>
+          {tabs}
 
           <p className="sheet-intro">
             {t(photoMode ? 'sheet.introPhotos' : 'sheet.introManual')}
@@ -323,6 +339,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
             {t(saving ? 'sheet.saving' : 'sheet.save')}
           </button>
         </footer>
+        </>)}
       </form>
     </div>
   );

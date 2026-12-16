@@ -150,7 +150,12 @@ function Book3D({ book, info, slot, coverWidth, target, dx, lift, pullZ, frontZ,
             className="bs-face bs-front"
             style={{ width: W, height: H, backgroundImage: book.cover ? `url("${book.cover}")` : undefined }}
           >
-            {book.cover ? null : <span className="bs-nocover" style={{ background: css(spine), color: ink }}>{book.title}</span>}
+            {book.cover ? null : (
+              <span className="bs-nocover" style={{ background: css(spine), color: ink }}>
+                <span className="bs-nocover-title">{book.title}</span>
+                {book.author ? <span className="bs-nocover-author">{book.author}</span> : null}
+              </span>
+            )}
             <span className="bs-hinge" />
           </span>
           <span
@@ -215,17 +220,23 @@ function Book3D({ book, info, slot, coverWidth, target, dx, lift, pullZ, frontZ,
 
         {/* Lomo */}
         <span
-          className="bs-face bs-spine"
+          className={`bs-face bs-spine${book.spine ? ' bs-spine-photo' : ''}`}
           style={{
             width: T, height: H, left: (W - T) / 2, color: ink,
-            background: `linear-gradient(90deg, ${css(spineDark)} 0%, ${css(spine)} 18%, ${css(shade(spine, 0.08))} 50%, ${css(spine)} 82%, ${css(spineDark)} 100%)`,
+            // con foto del lomo: la foto real + un sombreado suave para el volumen
+            background: book.spine
+              ? `linear-gradient(90deg, rgb(0 0 0 / .28) 0%, rgb(0 0 0 / 0) 16%, rgb(255 255 255 / .06) 50%, rgb(0 0 0 / 0) 84%, rgb(0 0 0 / .28) 100%), center / 100% 100% no-repeat url("${book.spine}"), ${css(spine)}`
+              : `linear-gradient(90deg, ${css(spineDark)} 0%, ${css(spine)} 18%, ${css(shade(spine, 0.08))} 50%, ${css(spine)} 82%, ${css(spineDark)} 100%)`,
             transform: `rotateY(-90deg) translateZ(${W / 2}px)`,
+            '--badge-bg': css(spine, 0.9),
           }}
         >
-          <span className="bs-spine-text" style={{ fontSize: titleSize, lineHeight: `${T}px` }}>
-            <span className="bs-spine-title">{book.title}</span>
-            <span className="bs-spine-author" style={{ fontSize: titleSize * 0.82 }}>{book.author}</span>
-          </span>
+          {book.spine ? null : (
+            <span className="bs-spine-text" style={{ fontSize: titleSize, lineHeight: `${T}px` }}>
+              <span className="bs-spine-title">{book.title}</span>
+              <span className="bs-spine-author" style={{ fontSize: titleSize * 0.82 }}>{book.author}</span>
+            </span>
+          )}
           <SpineBadges format={format} status={status} size={badge} ink={ink} />
         </span>
 

@@ -45,11 +45,14 @@ export function fromDoc(snap) {
     author: String(d.author || ''),
     cover,
     backCover: d.backAsset ? blobUrl(d.backAsset) : '',
+    spine: d.spineAsset ? blobUrl(d.spineAsset) : '',
     coverAsset: d.coverAsset || null,
     backAsset: d.backAsset || null,
+    spineAsset: d.spineAsset || null,
     pages: Number(d.pages) || null,
     description: String(d.description || ''),
     spineColor: d.spineColor || '',
+    spineInk: d.spineInk || '',
     aspect: Number(d.aspect) || null,
     format: normFormat(d.format),
     readStatus: normStatus(d.readStatus),
@@ -64,7 +67,7 @@ export function fromDoc(snap) {
 }
 
 /** Campos de la estantería que se guardan tal cual */
-const FIELDS = ['title', 'author', 'pages', 'description', 'note', 'format', 'readStatus', 'isbn', 'publisher', 'aspect', 'spineColor'];
+const FIELDS = ['title', 'author', 'pages', 'description', 'note', 'format', 'readStatus', 'isbn', 'publisher', 'aspect', 'spineColor', 'spineInk'];
 
 function cleanPatch(patch) {
   const out = {};
@@ -133,12 +136,13 @@ async function uploadIfData(cloud, src) {
 export async function createBook(cloud, book, { order } = {}) {
   const coverAsset = await uploadIfData(cloud, book.cover);
   const backAsset = await uploadIfData(cloud, book.backCover);
+  const spineAsset = await uploadIfData(cloud, book.spine);
   const ref = cloud.db.collection(COL).doc();
   const doc = {
     ...cleanPatch(book),
     notes: normNotes(book.notes),
     categories: normCategories(book.categories),
-    coverAsset, backAsset,
+    coverAsset, backAsset, spineAsset,
     viaFoto: !!book.viaFoto,
     order: order ?? Date.now(),
     createdAt: Date.now(),
@@ -151,7 +155,7 @@ export async function createBook(cloud, book, { order } = {}) {
 /** Elimina el libro y sus fotos (acción explícita del usuario). */
 export async function deleteBook(cloud, book) {
   await cloud.db.doc(`${COL}/${book.id}`).delete();
-  for (const a of [book.coverAsset, book.backAsset]) {
+  for (const a of [book.coverAsset, book.backAsset, book.spineAsset]) {
     if (a && cloud.assets) { try { await cloud.assets.delete(a); } catch { /* la foto puede quedar huérfana */ } }
   }
 }
