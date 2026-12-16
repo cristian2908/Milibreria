@@ -15,6 +15,7 @@ const { crearAuth } = require('./auth');
 const usuariosRoutes = require('./usuarios-routes');
 const librosRoutes = require('./libros-routes');
 const estanteriaRoutes = require('./estanteria-routes');
+const isbnRoutes = require('./isbn-routes');
 
 /** Política de contenido de la app. 'unsafe-eval' es obligatorio para OpenCV.js (recorte de fotos). */
 function politicaApp(htmlIndex) {
@@ -64,6 +65,7 @@ function crearApp({ pool, cfg, env = process.env }) {
   usuariosRoutes(app, pool, auth);
   librosRoutes(app, pool, auth);
   estanteriaRoutes(app, pool, { auth: auth.verificarToken, puedeEditar: auth.puedeEditar });
+  isbnRoutes(app, { auth: auth.verificarToken });
   app.use('/api', (req, res) => res.status(404).json({ error: 'No existe esa ruta' }));
 
   // ── Fotos subidas: solo imágenes, sin poder ejecutar nada ────────────

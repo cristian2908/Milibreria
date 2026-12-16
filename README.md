@@ -256,6 +256,16 @@ computador; en un celular puede tardar unos segundos más (no bloquea la hoja).
     al límite, Claude. `IA_PROVEEDOR=openrouter` o `anthropic` fuerza uno.
   - `GET /api/libros/analizar/estado` dice qué proveedor está activo (la hoja lo muestra).
 
+### Completar por ISBN (catálogo abierto)
+
+Junto al campo ISBN hay un botón de búsqueda (o Enter en el campo). La API consulta
+`GET /api/isbn/:isbn` → **Open Library** (gratis, sin clave) y, si falta algo, **Google Books**
+(sin clave funciona con un límite bajo; con `GOOGLE_BOOKS_API_KEY` el límite es mayor).
+Solo se llenan los campos vacíos: título, autor, páginas, editorial y descripción. La portada
+del catálogo se usa cuando no hay foto propia; se baja en el servidor y se guarda en `/portadas`
+como cualquier foto. Después de «Leer con IA», si se leyó un ISBN, la búsqueda se hace sola.
+No necesita migraciones. Solo funciona con la API (no en el artifact de Claude).
+
 ## Colección: físico/virtual, lectura y nota
 
 Cada libro tiene:

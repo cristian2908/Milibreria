@@ -6,6 +6,8 @@ import { analyzeCovers, scanInfo } from '../scan/analyze.js';
 import CategoryPicker from './CategoryPicker.jsx';
 import ShelfScan from './ShelfScan.jsx';
 import { cleanCategory } from '../search.js';
+import { lookupIsbn } from '../api/libros.js';
+import { isbnValido } from '../scan/completar.js';
 import { PUBLIC_URL, IN_CLAUDE, OPENCV_URLS } from '../config.js';
 import { useI18n } from '../i18n.jsx';
 
@@ -35,6 +37,10 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
   const [suggested, setSuggested] = useState([]);
   const [err, setErr] = useState('');
   const abortRef = useRef(null);
+  const isbnAbortRef = useRef(null);
+  const [isbnLook, setIsbnLook] = useState({ state: 'idle', msg: '', source: '' });
+  const [catalogCover, setCatalogCover] = useState(null); // { dataUrl, aspect } del catálogo, si no hay foto
+  const canLookup = source === 'api';
   const titleRef = useRef(null);
 
   useEffect(() => { scanInfo(source, token).then((i) => { setCanScan(i.available); setProvider(i.provider); }); }, [source, token]);
@@ -64,6 +70,8 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
 
   const reset = () => {
     abortRef.current?.abort();
+    isbnAbortRef.current?.abort();
+    setIsbnLook({ state: 'idle', msg: '', source: '' }); setCatalogCover(null);
     setForm(EMPTY); setFront(null); setBack(null); setUseCrop(true);
     setScan({ state: 'idle', msg: '' }); setErr(''); setSaving(false); setSuggested([]); setReadText('');
   };
@@ -154,6 +162,8 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
       const msg = r._descripcion_descartada ? 'sheet.descDiscarded' : low ? 'sheet.readLow' : 'sheet.readDone';
       setScan({ state: 'done', msg });
       setTimeout(() => titleRef.current?.focus({ preventScroll: true }), 50);
+      // con el ISBN leído, el catálogo completa lo que la foto no trae (páginas sobre todo)
+      if (r.isbn && canLookup) searchIsbn(r.isbn, { auto: true });
     } catch (ex) {
       if (ex.name === 'AbortError') return;
       const msg = ex.code === 'not_granted' ? 'sheet.readNotGranted'
@@ -161,6 +171,53 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
         : ex.code === 'unavailable' ? 'sheet.readUnavailable'
         : 'sheet.readFail';
       setScan({ state: 'error', msg });
+    }
+  };
+
+  /**
+   * Busca el ISBN en el catálogo abierto y completa SOLO los campos vacíos.
+   * La portada del catálogo se usa cuando no hay foto propia.
+   */
+  const searchIsbn = async (value, { auto = false } = {}) => {
+    const isbn = isbnValido(value);
+    if (!isbn) { setIsbnLook({ state: 'error', msg: 'sheet.isbnInvalid', source: '' }); return; }
+    isbnAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    isbnAbortRef.current = ctrl;
+    setIsbnLook({ state: 'busy', msg: 'sheet.isbnSearching', source: '' });
+    try {
+      const r = await lookupIsbn(isbn, token, ctrl.signal);
+      const filled = [];
+      setForm((f) => {
+        const next = { ...f, isbn: f.isbn.trim() || isbn };
+        const put = (k, v, name) => { if (v && !String(f[k] || '').trim()) { next[k] = String(v); filled.push(name); } };
+        put('title', r.subtitulo && r.titulo ? `${r.titulo}: ${r.subtitulo}` : r.titulo, 'title');
+        put('author', r.autor, 'author');
+        put('pages', r.paginas, 'pages');
+        put('publisher', r.editorial, 'publisher');
+        put('description', r.descripcion, 'description');
+        return next;
+      });
+      let gotCover = false;
+      if (r.portada) {
+        const aspect = await imageAspect(r.portada);
+        if (aspect) { setCatalogCover({ dataUrl: r.portada, aspect }); gotCover = true; }
+      }
+      if (ctrl.signal.aborted) return;
+      const useful = filled.length || gotCover;
+      setIsbnLook({
+        state: useful ? 'done' : 'idle',
+        msg: useful ? 'sheet.isbnDone' : 'sheet.isbnNothingNew',
+        source: r.fuente || '',
+      });
+    } catch (ex) {
+      if (ex.name === 'AbortError') return;
+      if (auto && ex.code === 'not_found') { setIsbnLook({ state: 'idle', msg: '', source: '' }); return; }
+      const msg = ex.code === 'not_found' ? 'sheet.isbnNotFound'
+        : ex.code === 'invalid' ? 'sheet.isbnInvalid'
+        : ex.code === 'rate_limited' ? 'sheet.isbnRate'
+        : 'sheet.isbnFail';
+      setIsbnLook({ state: 'error', msg, source: '' });
     }
   };
 
@@ -182,9 +239,9 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
       isbn: form.isbn.trim(),
       publisher: form.publisher.trim(),
       categories: form.categories,
-      cover: preview.front?.dataUrl || '',
+      cover: frontShown?.dataUrl || '',
       backCover: preview.back?.dataUrl || '',
-      aspect: preview.front?.aspect || null,
+      aspect: frontShown?.aspect || null,
       viaFoto: mode === 'fotos',
     };
     try {
@@ -199,6 +256,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
 
   if (!open) return null;
 
+  const frontShown = preview.front || catalogCover;
   const photoMode = mode === 'fotos';
   const tabs = (
     <div className="seg tabs" role="tablist">
@@ -239,7 +297,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
           </p>
 
           <div className="shots">
-            <PhotoTile label={t('sheet.front')} required={photoMode} preview={preview.front} onPick={pick('front')} onDropFile={(f) => loadFile('front', f)} onClear={() => setFront(null)} />
+            <PhotoTile label={t('sheet.front')} required={photoMode && !catalogCover} preview={frontShown} onPick={pick('front')} onDropFile={(f) => loadFile('front', f)} onClear={() => { setFront(null); setCatalogCover(null); }} />
             <PhotoTile label={t('sheet.back')} preview={preview.back} onPick={pick('back')} onDropFile={(f) => loadFile('back', f)} onClear={() => setBack(null)} />
           </div>
           {photoErr ? <p className="err" role="alert">{t(photoErr)}</p> : null}
@@ -304,9 +362,25 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
               </label>
               <label className="field">
                 <span className="field-label">{t('sheet.fIsbn')}</span>
-                <input value={form.isbn} onChange={set('isbn')} inputMode="numeric" autoComplete="off" />
+                <span className="isbn-row">
+                  <input value={form.isbn} onChange={set('isbn')} inputMode="numeric" autoComplete="off"
+                    onKeyDown={(e) => { if (e.key === 'Enter' && canLookup) { e.preventDefault(); searchIsbn(form.isbn); } }} />
+                  {canLookup ? (
+                    <button type="button" className="btn btn-ghost btn-isbn" disabled={!form.isbn.trim() || isbnLook.state === 'busy'}
+                      onClick={() => searchIsbn(form.isbn)} aria-label={t('sheet.isbnSearch')} title={t('sheet.isbnSearch')}>
+                      {isbnLook.state === 'busy' ? <span className="spinner" aria-hidden="true" /> : (
+                        <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.7" /><path d="m13 13 4 4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
+                      )}
+                    </button>
+                  ) : null}
+                </span>
               </label>
             </div>
+            {canLookup && isbnLook.msg ? (
+              <p className={`scan-msg isbn-msg is-${isbnLook.state}`} aria-live="polite">
+                {t(isbnLook.msg, { source: isbnLook.source })}
+              </p>
+            ) : null}
 
             <CategoryPicker
               value={form.categories}
@@ -401,4 +475,14 @@ function cropOf(photo, useCrop, base) {
   if (!useCrop) return base;
   if (photo.quad) return { ...base, quad: photo.quad };
   return { ...base, box: photo.box };
+}
+
+/** Proporción ancho/alto de una imagen (data URL); null si no se puede abrir. */
+function imageAspect(src) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : null);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
 }

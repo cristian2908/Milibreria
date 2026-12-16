@@ -176,3 +176,18 @@ export function saveLocalEdit(id, patch) {
     return true;
   } catch { return false; }
 }
+
+/**
+ * Busca un ISBN en el catálogo abierto (vía la API, que consulta Open Library / Google Books).
+ * Devuelve { isbn, titulo, autor, editorial, paginas, descripcion, portada (data URL), fuente }.
+ * Error con code: 'not_found' | 'invalid' | 'rate_limited' | 'failed'.
+ */
+export async function lookupIsbn(isbn, token, signal) {
+  const res = await fetch(`${API}/isbn/${encodeURIComponent(isbn)}`, { headers: auth(token), signal });
+  if (!res.ok) {
+    avisarSiVencida(res);
+    const code = res.status === 404 ? 'not_found' : res.status === 400 ? 'invalid' : res.status === 429 ? 'rate_limited' : 'failed';
+    throw Object.assign(new Error(`ISBN ${res.status}`), { code });
+  }
+  return res.json();
+}
