@@ -4,6 +4,8 @@ import { fileToImage, renderImage, normalizeBox, imageDataOf } from '../scan/ima
 import { loadOpenCVFrom, detectBook } from '../scan/cvcrop.js';
 import { analyzeCovers, scanInfo } from '../scan/analyze.js';
 import CategoryPicker from './CategoryPicker.jsx';
+import { PhotoTile, Seg } from './SheetParts.jsx';
+import ShelfScan from './ShelfScan.jsx';
 import { cleanCategory } from '../search.js';
 import { PUBLIC_URL, IN_CLAUDE, OPENCV_URLS } from '../config.js';
 import { useI18n } from '../i18n.jsx';
@@ -18,7 +20,7 @@ const EMPTY = {
  *  - Manual: formulario (+ portada/contraportada opcionales desde la galería)
  *  - Con fotos: foto de portada y contraportada → lectura con IA → revisar → guardar
  */
-export default function AddBookSheet({ open, onClose, onSave, source, token, categories = [], canUpload = true }) {
+export default function AddBookSheet({ open, onClose, onSave, source, token, categories = [], books = [], canUpload = true }) {
   const { t, lang } = useI18n();
   const [mode, setMode] = useState('fotos');
   const [form, setForm] = useState(EMPTY);
@@ -164,6 +166,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
 
   const submit = async (e) => {
     e.preventDefault();
+    if (mode === 'repisa') return; // la pestaña Repisa guarda con su propio botón
     if (!form.title.trim()) { setErr(t('sheet.titleRequired')); titleRef.current?.focus(); return; }
     setSaving(true); setErr('');
     const pages = parseInt(form.pages, 10);
@@ -197,6 +200,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
   if (!open) return null;
 
   const photoMode = mode === 'fotos';
+  const shelfMode = mode === 'repisa';
   const hasQuads = !!(front?.quad || back?.quad);
   const hasBoxes = hasQuads || !!(front?.box || back?.box);
   const finding = front?.crop === 'buscando' || back?.crop === 'buscando';
@@ -215,13 +219,18 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
         <div className="sheet-body">
           <div className="seg tabs" role="tablist">
             <button type="button" role="tab" aria-selected={photoMode} className={photoMode ? 'on' : ''} onClick={() => setMode('fotos')}>{t('sheet.tabPhotos')}</button>
-            <button type="button" role="tab" aria-selected={!photoMode} className={!photoMode ? 'on' : ''} onClick={() => setMode('manual')}>{t('sheet.tabManual')}</button>
+            <button type="button" role="tab" aria-selected={shelfMode} className={shelfMode ? 'on' : ''} onClick={() => setMode('repisa')}>{t('sheet.tabShelf')}</button>
+            <button type="button" role="tab" aria-selected={mode === 'manual'} className={mode === 'manual' ? 'on' : ''} onClick={() => setMode('manual')}>{t('sheet.tabManual')}</button>
           </div>
 
           <p className="sheet-intro">
-            {t(photoMode ? 'sheet.introPhotos' : 'sheet.introManual')}
+            {t(photoMode ? 'sheet.introPhotos' : shelfMode ? 'sheet.introShelf' : 'sheet.introManual')}
           </p>
 
+          {shelfMode ? (
+            <ShelfScan active={open && shelfMode} source={source} token={token} books={books}
+              canScan={canScan} provider={provider} onSave={onSave} />
+          ) : (<>
           <div className="shots">
             <PhotoTile label={t('sheet.front')} required={photoMode} preview={preview.front} onPick={pick('front')} onDropFile={(f) => loadFile('front', f)} onClear={() => setFront(null)} />
             <PhotoTile label={t('sheet.back')} preview={preview.back} onPick={pick('back')} onDropFile={(f) => loadFile('back', f)} onClear={() => setBack(null)} />
@@ -315,66 +324,18 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
             </label>
           </fieldset>
           {err ? <p className="err" role="alert">{err}</p> : null}
+          </>)}
         </div>
 
         <footer className="sheet-foot">
-          <button type="button" className="btn btn-ghost" onClick={() => { reset(); onClose(); }}>{t('sheet.cancel')}</button>
-          <button type="submit" className="btn btn-primary" disabled={saving || scan.state === 'reading'}>
-            {t(saving ? 'sheet.saving' : 'sheet.save')}
-          </button>
+          <button type="button" className="btn btn-ghost" onClick={() => { reset(); onClose(); }}>{t(shelfMode ? 'sheet.close' : 'sheet.cancel')}</button>
+          {shelfMode ? null : (
+            <button type="submit" className="btn btn-primary" disabled={saving || scan.state === 'reading'}>
+              {t(saving ? 'sheet.saving' : 'sheet.save')}
+            </button>
+          )}
         </footer>
       </form>
-    </div>
-  );
-}
-
-function PhotoTile({ label, required, preview, onPick, onDropFile, onClear }) {
-  const { t } = useI18n();
-  const [over, setOver] = useState(false);
-  return (
-    <div className={`shot ${preview ? 'has' : ''} ${over ? 'over' : ''}`}
-      onDragOver={(e) => { e.preventDefault(); setOver(true); }}
-      onDragLeave={() => setOver(false)}
-      onDrop={(e) => { e.preventDefault(); setOver(false); onDropFile(e.dataTransfer.files?.[0]); }}
-    >
-      {/* Sin `capture`: el sistema ofrece Cámara y Galería. Con `capture` la app de Claude bloquea la cámara sin avisar. */}
-      <label className="shot-pick">
-        <input type="file" accept="image/*" onChange={onPick} aria-label={t('sheet.pickAria', { label })} />
-        {preview ? (
-          <img src={preview.dataUrl} alt={t('sheet.selected', { label })} />
-        ) : (
-          <span className="shot-empty">
-            <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.2-2h6.6L16.5 7h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z" fill="none" stroke="currentColor" strokeWidth="1.5" /><circle cx="12" cy="12.5" r="3.4" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
-            <span>{label}{required ? '' : t('sheet.optional')}</span>
-            <span className="shot-sub">{t('sheet.cameraOrGallery')}</span>
-          </span>
-        )}
-      </label>
-      <span className="shot-cap">
-        {label}
-        {preview ? <button type="button" className="link" onClick={onClear}>{t('sheet.remove')}</button> : (
-          <label className="link shot-cam">
-            <input type="file" accept="image/*" capture="environment" onChange={onPick} />
-            {t('sheet.directCamera')}
-          </label>
-        )}
-      </span>
-    </div>
-  );
-}
-
-function Seg({ label, value, options, onChange }) {
-  return (
-    <div className="field">
-      <span className="field-label">{label}</span>
-      <div className="seg" role="radiogroup" aria-label={label}>
-        {options.map(([k, text, color]) => (
-          <button key={k} type="button" role="radio" aria-checked={value === k}
-            className={value === k ? 'on' : ''}
-            style={value === k && color ? { background: color, color: '#1a140d' } : undefined}
-            onClick={() => onChange(k)}>{text}</button>
-        ))}
-      </div>
     </div>
   );
 }

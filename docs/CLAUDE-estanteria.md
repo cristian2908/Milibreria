@@ -67,3 +67,12 @@ warpQuad; carga perezosa con loadOpenCVFrom(OPENCV_URLS)), `src/scan/completar.j
 páginas desde `texto_visible`; copia CJS en api/estanteria-routes.js). La API lee con OpenRouter (modelos :free) o
 Claude según `IA_PROVEEDOR`; `GET /api/libros/analizar/estado` informa el proveedor. El prompt vive en
 `src/scan/prompt.js` y su copia en la API: mantener iguales.
+
+Repisa (dic 2026): pestaña «Repisa» en AddBookSheet → `components/ShelfScan.jsx`. Una foto con varios lomos →
+`analyzeShelf()` (scan/analyze.js) → artifact: `sample`; servidor: `POST /api/libros/analizar-lomos` (mismos límites
+que /analizar, max_tokens 6000). Prompt y limpieza en `src/scan/lomos.js` (`LOMOS_PROMPT`, `limpiarLomos`, `enLomo`),
+copia CJS en api/estanteria-routes.js: mantener iguales. Regla de no inventar: autor/editorial que no aparecen en
+`texto_lomo` se borran; título que no coincide queda `revisar`; lomos ilegibles se listan aparte y no se guardan.
+Cada lomo se recorta con su `caja` (0–1) para la miniatura y su color promedio va a `spineColor` / `color_lomo`.
+Duplicados: título (fold) ya en la biblioteca → desmarcado. Guardado uno por uno con `onSave` (addBook de App).
+Piezas compartidas de las hojas (PhotoTile, Seg) en `components/SheetParts.jsx`.
