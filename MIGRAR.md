@@ -75,7 +75,7 @@ ROL_ADMIN=…        ROL_EDITOR=…    ROL_LECTOR=…
    - el volumen de portadas apuntando a la misma carpeta que ya sirve Nginx. El contenedor corre
      como el usuario `node` (uid 1000): si esa carpeta no permite escribir a ese uid, propón
      `sudo chown -R 1000:1000 <carpeta>` o un grupo compartido, y espera el sí.
-   Explícale a Jurado antes que, al arrancar, la app corre las migraciones `001` a `006` sobre la
+   Explícale a Jurado antes que, al arrancar, la app corre las migraciones `001` a `007` sobre la
    base compartida: solo **agregan** columnas e índices si faltan (`IF NOT EXISTS`). La app vieja
    sigue funcionando igual.
 9. **Arrancar:** `docker compose up -d --build app-nueva` y luego
