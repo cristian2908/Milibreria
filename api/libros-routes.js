@@ -1,0 +1,82 @@
+// Libros de cada usuario: ver, editar y borrar solo los propios.
+// (Crear libro, subir fotos y leerlas con IA están en estanteria-routes.js.)
+
+const express = require('express');
+const { limpiarLibro, limitador } = require('./estanteria-routes');
+
+const sinDueno = ({ usuario_id, ...libro }) => libro;
+
+module.exports = function librosRoutes(app, pool, auth) {
+  const { verificarToken, puedeEditar } = auth;
+  const idValido = (v) => (/^\d{1,10}$/.test(String(v)) ? Number(v) : null);
+  const soloEditores = (req, res, next) =>
+    puedeEditar(req) ? next() : res.status(403).json({ error: 'Tu rol solo permite ver', codigo: 'sin_permiso' });
+  const limiteEditar = limitador(300, 10 * 60 * 1000);
+
+  app.get('/api/libros', verificarToken, async (req, res) => {
+    try {
+      const { rows } = await pool.query(
+        'SELECT * FROM libros WHERE usuario_id = $1 ORDER BY orden_estante NULLS LAST, id', [req.user.id]
+      );
+      res.json(rows.map(sinDueno));
+    } catch (e) {
+      console.error('listar libros:', e.message);
+      res.status(500).json({ error: 'Error del servidor' });
+    }
+  });
+
+  app.get('/api/libros/:id', verificarToken, async (req, res) => {
+    const id = idValido(req.params.id);
+    if (!id) return res.status(404).json({ error: 'No existe ese libro' });
+    try {
+      const { rows } = await pool.query('SELECT * FROM libros WHERE id = $1 AND usuario_id = $2', [id, req.user.id]);
+      if (!rows[0]) return res.status(404).json({ error: 'No existe ese libro' });
+      res.json(sinDueno(rows[0]));
+    } catch (e) {
+      console.error('ver libro:', e.message);
+      res.status(500).json({ error: 'Error del servidor' });
+    }
+  });
+
+  // Edición parcial: solo los campos que llegan y son válidos. Libros ajenos responden 404
+  // (igual que si no existieran, para no revelar qué ids hay).
+  app.put('/api/libros/:id', verificarToken, soloEditores, limiteEditar, express.json({ limit: '1mb' }), async (req, res) => {
+    const id = idValido(req.params.id);
+    if (!id) return res.status(404).json({ error: 'No existe ese libro' });
+    const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const v = limpiarLibro(b, { parcial: true });
+    if ('titulo' in b && !v.titulo) return res.status(400).json({ error: 'El título no puede quedar vacío', codigo: 'datos' });
+    const cols = Object.keys(v);
+    const vals = cols.map((c) => v[c]);
+    const sets = cols.map((c, i) => `${c} = $${i + 1}`);
+    if (v.estado_lectura) {
+      // fecha de lectura: se pone al marcar leído (si no tenía) y se quita si deja de estarlo
+      sets.push(v.estado_lectura === 'leido' ? 'leido_en = COALESCE(leido_en, CURRENT_DATE)' : 'leido_en = NULL');
+    }
+    if (!sets.length) return res.status(400).json({ error: 'No hay cambios válidos', codigo: 'datos' });
+    vals.push(id, req.user.id);
+    try {
+      const { rows } = await pool.query(
+        `UPDATE libros SET ${sets.join(', ')} WHERE id = $${vals.length - 1} AND usuario_id = $${vals.length} RETURNING *`, vals
+      );
+      if (!rows[0]) return res.status(404).json({ error: 'No existe ese libro' });
+      res.json(sinDueno(rows[0]));
+    } catch (e) {
+      console.error('editar libro:', e.message);
+      res.status(500).json({ error: 'No se pudo guardar el cambio' });
+    }
+  });
+
+  app.delete('/api/libros/:id', verificarToken, soloEditores, limiteEditar, async (req, res) => {
+    const id = idValido(req.params.id);
+    if (!id) return res.status(404).json({ error: 'No existe ese libro' });
+    try {
+      const { rowCount } = await pool.query('DELETE FROM libros WHERE id = $1 AND usuario_id = $2', [id, req.user.id]);
+      if (!rowCount) return res.status(404).json({ error: 'No existe ese libro' });
+      res.json({ ok: true });
+    } catch (e) {
+      console.error('borrar libro:', e.message);
+      res.status(500).json({ error: 'No se pudo borrar el libro' });
+    }
+  });
+};

@@ -1,0 +1,16 @@
+.git
+**/node_modules
+**/dist
+**/dist-demo
+**/dist-app
+.env
+.env.*
+!.env.example
+portadas
+api/portadas
+api/test
+backups
+*.sql.gz
+*.dump
+*.zip
+*.log

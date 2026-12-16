@@ -1,0 +1,112 @@
+# Tarea: poner la app nueva (con inicio de sesión) al lado de la vieja y luego cambiarla
+
+Eres Claude Code en el servidor Linux de Jurado, dentro de una copia de este repositorio
+(`~/Milibreria`). Habla con Jurado en español.
+
+La app nueva junta en un solo servicio la API, el inicio de sesión y el frontend (la estantería
+3D). Usa **la misma base de datos** y **los mismos usuarios** que la app vieja: cada quien entra
+con su usuario y contraseña de siempre. El plan es probarla al lado de la vieja, sin tocar nada
+de lo que hoy funciona, y solo después hacer el cambio.
+
+## Reglas
+
+1. **Primero solo mirar** (parte A). No cambies nada hasta entregar el inventario.
+2. **Cada cambio, con un sí claro de Jurado.** Antes de tocar `.env`, `docker-compose.yml` o
+   Nginx, haz una copia (`cp archivo archivo.bak-$(date +%F)`) y muestra el cambio exacto.
+3. **Nunca muestres secretos:** ni el contenido de `.env`, ni contraseñas, ni `JWT_SECRET`,
+   ni hashes. Para revisar un valor, solo su largo o su prefijo de 4 caracteres.
+4. La app vieja sigue funcionando hasta el paso 11. No la detengas ni la borres sin un sí.
+5. Si algo falla, detente, muestra el error y explica la causa probable.
+
+## Parte A · Inventario (solo lectura)
+
+1. **Ubica la instalación:** `docker-compose.yml`, los servicios (API, PostgreSQL, Nginx), la
+   carpeta del código de la API vieja y la carpeta de portadas.
+2. **Qué hace la app vieja.** Lista sus rutas
+   (`grep -n -E "app\.(get|post|put|patch|delete)\(" <api vieja>/index.js`) y sus pantallas
+   (archivos del frontend). La app nueva tiene: iniciar sesión, cambiar contraseña,
+   administrar usuarios (admin), la estantería 3D con filtros y búsqueda, agregar libros a mano
+   o con fotos y lectura con IA, notas, categorías y estado de lectura. **Haz una lista de lo
+   que la vieja tiene y la nueva no** (por ejemplo, recomendaciones, prioridades o reportes).
+   Jurado debe verla antes de seguir: lo que falte se agrega primero en el repositorio.
+3. **La tabla de usuarios.** Con `\d <tabla>` en `psql`, anota:
+   - el nombre de la tabla y de las columnas de id, login (usuario o correo), contraseña, rol
+     y nombre;
+   - los valores de rol: `SELECT <col_rol>, count(*) FROM <tabla> GROUP BY 1;`;
+   - el formato de las contraseñas, **solo el prefijo**:
+     `SELECT left(<col_clave>, 4) AS prefijo, count(*) FROM <tabla> GROUP BY 1;`.
+     Deben empezar por `$2a$`, `$2b$` o `$2y$` (bcrypt). Si alguna no, **detente y avisa**:
+     esas cuentas no podrán entrar y hay que darles una contraseña nueva.
+4. **La tabla `libros`:** `\d libros`. Debe tener `usuario_id`. Las columnas que falten las
+   agrega la app al arrancar (solo agrega, nunca borra ni cambia las que existen).
+
+Entrega el inventario y los valores que propones para el `.env`:
+
+```
+USUARIOS_TABLA=…   USUARIOS_ID=…   USUARIOS_LOGIN=…   USUARIOS_HASH=…
+USUARIOS_ROL=…     USUARIOS_NOMBRE=…
+ROL_ADMIN=…        ROL_EDITOR=…    ROL_LECTOR=…
+```
+
+## Parte B · Probar la app nueva al lado (cada paso con un sí)
+
+5. **Copia de seguridad de la base:**
+   `docker compose exec -T <db> pg_dump -U <usuario> <base> | gzip > backups/antes-app-nueva-$(date +%F).sql.gz && chmod 600 backups/*.sql.gz`
+6. **Código al día:** `cd ~/Milibreria && git pull`.
+7. **`.env`:** agrega las líneas `USUARIOS_*` y `ROL_*` de la parte A (no son secretos).
+   `JWT_SECRET`: revisa solo su largo
+   (`awk -F= '/^JWT_SECRET=/{print length($2)}' .env`). Si tiene menos de 32 caracteres, la app
+   nueva no arranca: pídele a Jurado que genere uno nuevo con `openssl rand -base64 48` y que
+   **él** lo escriba en el `.env` (las sesiones abiertas se cierran; nada más cambia).
+8. **Servicio nuevo en `docker-compose.yml`:** copia el bloque `app-nueva` de
+   `docker-compose.app.yml`, con:
+   - `build:` apuntando a `~/Milibreria` (ruta absoluta o relativa al compose);
+   - `DB_HOST:` con el nombre real del servicio de PostgreSQL;
+   - el volumen de portadas apuntando a la misma carpeta que ya sirve Nginx. El contenedor corre
+     como el usuario `node` (uid 1000): si esa carpeta no permite escribir a ese uid, propón
+     `sudo chown -R 1000:1000 <carpeta>` o un grupo compartido, y espera el sí.
+   Explícale a Jurado antes que, al arrancar, la app corre las migraciones `001` a `006` sobre la
+   base compartida: solo **agregan** columnas e índices si faltan (`IF NOT EXISTS`). La app vieja
+   sigue funcionando igual.
+9. **Arrancar:** `docker compose up -d --build app-nueva` y luego
+   `docker compose logs --tail 30 app-nueva`. Debe decir «Base lista» y «escuchando en el
+   puerto 3000». Si dice que falta `JWT_SECRET` o que no existe la tabla de usuarios, vuelve
+   al paso 7.
+10. **Probar:**
+    - `curl -s http://localhost:8081/api/salud` → `{"ok":true}`.
+    - Jurado abre `http://<IP-del-servidor-en-la-casa>:8081` en el celular (en la misma red
+      Wi-Fi), entra con su usuario y contraseña de siempre y revisa que estén sus libros.
+    - En «Menú → Usuarios» (solo admin) revisa que estén todas las cuentas con su rol.
+    - La app vieja sigue respondiendo como antes.
+    - Si nadie tiene rol admin, crea uno sin que la contraseña quede en pantalla:
+      `docker compose exec app-nueva node crear-usuario.js` (la escribe Jurado).
+
+## Parte C · Cambiar (con un sí)
+
+11. **Nginx:** haz que `location /` y `location /api/` vayan a `app-nueva:3000`, con los mismos
+    `proxy_set_header` que ya usa la API vieja (incluido `X-Forwarded-For` y
+    `X-Forwarded-Proto`). `location /portadas/` puede quedarse en Nginx. Agrega:
+    - un `location ~ ^/api/(portadas|libros/analizar)$` con `client_max_body_size 12m;`
+      (el resto con 1m);
+    - el límite de intentos del login de `SEGURIDAD.md` (zona `login`) apuntando a
+      `location = /api/login`.
+    Los encabezados de seguridad y la CSP ya los pone la app nueva: no los dupliques en Nginx
+    para `/` y `/api/`. `nginx -t` y solo entonces `nginx -s reload`.
+12. **Verificar** desde el celular con la dirección de siempre (`<dominio>.duckdns.org`): entrar,
+    ver libros, agregar uno con fotos y «Leer con IA», cerrar sesión.
+13. **La app vieja:** déjala detenida pero sin borrar una semana, por si hay que volver:
+    `docker compose stop <api vieja>` (con un sí). Quita el puerto `8081` de `app-nueva`.
+14. **Después:** sigue `SEGURIDAD.md`. Con la app nueva ya quedan cubiertos en el código los
+    puntos 6, 7, 8, 9, 10, 11, 12, 13, 14, 17 y 18; revisa sobre todo 1, 3, 5, 16, 19 y 20.
+
+## Cómo volver atrás
+
+Restaura la copia del Nginx (`.bak-…`), `nginx -t`, recarga, y `docker compose start <api vieja>`.
+La base no necesita volver atrás: la app nueva solo agregó columnas. Si hiciera falta, la copia
+del paso 5 se restaura con
+`gunzip -c backups/antes-app-nueva-….sql.gz | docker compose exec -T <db> psql -U <usuario> -d <base>`.
+
+## Informe final
+
+En pocas líneas: el inventario (y lo que la app nueva no tiene), qué se cambió con sus copias,
+el resultado de cada prueba y cómo volver atrás. Sin secretos.

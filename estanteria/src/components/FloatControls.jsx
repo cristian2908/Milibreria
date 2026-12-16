@@ -21,11 +21,14 @@ export const Icon = {
   person: <svg {...S}><circle cx="10" cy="6.8" r="3.2" /><path d="M3.8 17c.8-3.2 3.2-5 6.2-5s5.4 1.8 6.2 5" /></svg>,
   pages: <svg {...S}><path d="M4 6.5 10 4l6 2.5L10 9 4 6.5ZM4 10l6 2.5 6-2.5M4 13.5 10 16l6-2.5" /></svg>,
   bookmark: <svg {...S}><path d="M5.5 3.5h9v13l-4.5-3.2-4.5 3.2v-13Z" /></svg>,
+  key: <svg {...S}><circle cx="6.5" cy="13.5" r="3" /><path d="m8.6 11.4 7.4-7.4M13.5 6.5l2 2M11.6 8.4l1.6 1.6" /></svg>,
+  users: <svg {...S}><circle cx="7.5" cy="7" r="2.8" /><path d="M2.5 16.5c.6-2.7 2.6-4.2 5-4.2s4.4 1.5 5 4.2" /><path d="M13 4.6a2.6 2.6 0 0 1 0 5M14.6 12.6c1.4.5 2.5 1.7 2.9 3.9" /></svg>,
+  logout: <svg {...S}><path d="M8 3.5H4.5v13H8M12.5 6.5 16 10l-3.5 3.5M16 10H8" /></svg>,
 };
 const SORT_ICON = { estante: Icon.shelf, titulo: Icon.az, autor: Icon.person, paginas: Icon.pages, estado: Icon.bookmark };
 
 export default function FloatControls({
-  hasBooks, canEdit, onAdd, onSearch,
+  hasBooks, canEdit, onAdd, onSearch, account,
   scope, setScope, fFormat, setFFormat, fStatus, setFStatus,
   cats, setCats, toggleCat, sort, setSort,
   shownCats, catCounts, counts, visibleCount, anyActive,
@@ -131,6 +134,18 @@ export default function FloatControls({
           <div className="fl-list fl-sep">
             <FloatItem className="fl-accent" icon={Icon.plus} onClick={() => { close(false); onAdd(); }}>{t('float.add')}</FloatItem>
           </div>
+        ) : null}
+        {account ? (
+          <FloatSection title={t('account.title')}>
+            <p className="fl-account"><span className="fl-account-name">{account.nombre}</span> · {t(`roles.${account.rol}`)}</p>
+            <div className="fl-list">
+              <FloatItem icon={Icon.key} onClick={() => { close(false); account.onPassword(); }}>{t('account.password')}</FloatItem>
+              {account.onUsers ? (
+                <FloatItem icon={Icon.users} onClick={() => { close(false); account.onUsers(); }}>{t('account.users')}</FloatItem>
+              ) : null}
+              <FloatItem icon={Icon.logout} onClick={() => { close(false); account.onLogout(); }}>{t('account.logout')}</FloatItem>
+            </div>
+          </FloatSection>
         ) : null}
       </>
     ),

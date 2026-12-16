@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
 import { LangProvider } from './i18n.jsx';
 import { PrefsProvider } from './prefs.jsx';
+import AuthGate from './auth/AuthGate.jsx';
 import './app.css';
 
 async function start() {
@@ -15,6 +16,6 @@ async function start() {
       new Promise((r) => setTimeout(r, 1500)),
     ]);
   } catch {}
-  createRoot(document.getElementById('root')).render(<PrefsProvider><LangProvider><App /></LangProvider></PrefsProvider>);
+  createRoot(document.getElementById('root')).render(<PrefsProvider><LangProvider><AuthGate><App /></AuthGate></LangProvider></PrefsProvider>);
 }
 start();

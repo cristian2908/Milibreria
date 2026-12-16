@@ -11,6 +11,10 @@ import CategoryPicker from './components/CategoryPicker.jsx';
 import { allCategories, applyFilters, categoryHue, fold, SEARCH_FIELDS, SORTS } from './search.js';
 import { useI18n } from './i18n.jsx';
 import FloatControls from './components/FloatControls.jsx';
+import { useAuth } from './auth/AuthGate.jsx';
+import { getToken } from './auth/session.js';
+import PasswordSheet from './auth/PasswordSheet.jsx';
+import UsersSheet from './auth/UsersSheet.jsx';
 
 const SOURCE = import.meta.env.VITE_SOURCE || 'demo'; // 'demo' | 'api'
 
@@ -21,10 +25,6 @@ const STEPS = [
   { key: 'back', label: 'steps.back' },
 ];
 
-function getToken() {
-  try { return localStorage.getItem('token') || ''; } catch { return ''; }
-}
-
 function demoBooks() {
   const edits = loadLocalEdits();
   const own = loadOwnBooks().map((b) => ({ ...b, own: true }));
@@ -33,6 +33,8 @@ function demoBooks() {
 
 export default function App() {
   const { t, cat } = useI18n();
+  const auth = useAuth(); // null fuera del modo API
+  const [cuenta, setCuenta] = useState(null); // 'clave' | 'usuarios'
   const [rawBooks, setBooks] = useState(null);
   const [mode, setMode] = useState(SOURCE === 'api' ? 'api' : 'connecting'); // connecting | cloud | api | local
   const cloudRef = useRef(null);
@@ -54,16 +56,24 @@ export default function App() {
   const [goto, setGoto] = useState(null);
   const usingApi = mode === 'api' && !error;
   const isCloud = mode === 'cloud';
-  const canEdit = !isCloud || cloudInfo.editor;
+  const canEdit = isCloud ? cloudInfo.editor : auth?.usuario?.rol !== 'lector';
 
   const books = useMemo(
     () => (rawBooks && isCloud ? rawBooks.map((b) => (overrides[b.id] ? { ...b, ...overrides[b.id] } : b)) : rawBooks),
     [rawBooks, overrides, isCloud]
   );
 
+  // Con inicio de sesión: si el servidor falla se muestra el error con «Reintentar»,
+  // nunca libros de ejemplo (parecería que se perdieron los propios).
+  const cargarApi = useCallback(() => {
+    setError('');
+    setBooks(null);
+    fetchLibros(getToken()).then(setBooks).catch((e) => { if (e.status !== 401) setError(e.message || 'API'); });
+  }, []);
+
   useEffect(() => {
     if (SOURCE === 'api') {
-      fetchLibros(getToken()).then(setBooks).catch((e) => { setError(e.message); setMode('local'); setBooks(demoBooks()); });
+      cargarApi();
       return undefined;
     }
     let alive = true;
@@ -281,7 +291,13 @@ export default function App() {
       </nav> : null}
 
       <section className="shelf-wrap" aria-label={t('shelf.aria')}>
-        {!books ? <div className="loading">{t(mode === 'connecting' ? 'shelf.connecting' : 'shelf.loading')}</div>
+        {SOURCE === 'api' && error && !books ? (
+          <div className="empty" role="alert">
+            <h2>{t('shelf.apiDownTitle')}</h2>
+            <p>{t('shelf.apiDown')}</p>
+            <div className="empty-actions"><button type="button" className="btn btn-primary" onClick={cargarApi}>{t('shelf.retry')}</button></div>
+          </div>
+        ) : !books ? <div className="loading">{t(mode === 'connecting' ? 'shelf.connecting' : 'shelf.loading')}</div>
           : !books.length ? <EmptyShelf canEdit={canEdit} isCloud={isCloud} cloud={cloudRef} onAdd={() => setSheetOpen(true)} />
           : visible.length ? <Bookshelf books={visible} onSelectionChange={setSelection} reveal={reveal} goto={goto} />
           : (
@@ -330,7 +346,7 @@ export default function App() {
             <p className="hint">{hint}</p>
           </>
         )}
-        {error ? <p className="err">{t('panel.apiError', { e: error })}</p> : null}
+        {error && SOURCE !== 'api' ? <p className="err">{t('panel.apiError', { e: error })}</p> : null}
       </section>
 
       <AddBookSheet
@@ -349,8 +365,16 @@ export default function App() {
           scope={scope} setScope={setScope} fFormat={fFormat} setFFormat={setFFormat} fStatus={fStatus} setFStatus={setFStatus}
           cats={cats} setCats={setCats} toggleCat={toggleCat} sort={sort} setSort={setSort}
           shownCats={shownCats} catCounts={catCounts} counts={counts} visibleCount={visible.length} anyActive={anyActive}
+          account={auth ? {
+            nombre: auth.usuario.nombre, rol: auth.usuario.rol,
+            onPassword: () => setCuenta('clave'),
+            onUsers: auth.usuario.rol === 'admin' ? () => setCuenta('usuarios') : null,
+            onLogout: auth.salir,
+          } : null}
         />
       ) : null}
+      {cuenta === 'clave' ? <PasswordSheet onClose={() => setCuenta(null)} /> : null}
+      {cuenta === 'usuarios' && auth ? <UsersSheet yo={auth.usuario} onClose={() => setCuenta(null)} /> : null}
     </main>
   );
 }

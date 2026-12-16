@@ -1,0 +1,273 @@
+// Pruebas de la API con un PostgreSQL de verdad.
+//   TEST_PG_ADMIN_URL=postgres://postgres@127.0.0.1:5432/postgres npm test
+// Crea bases temporales (mb_test_*) y las borra al terminar. Sin esa variable, se saltan.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { Pool } = require('pg');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+
+const ADMIN_URL = process.env.TEST_PG_ADMIN_URL;
+const SECRETO = 'x'.repeat(48);
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mb-test-'));
+process.env.PORTADAS_DIR = path.join(TMP, 'portadas');
+
+const { leerConfig } = require('../config');
+const { crearTablasBase, migrar } = require('../db');
+const { crearApp } = require('../server');
+const { repoUsuarios } = require('../auth');
+
+// frontend falso con un script en línea, para probar la CSP
+const FRONT = path.join(TMP, 'front');
+fs.mkdirSync(FRONT, { recursive: true });
+fs.writeFileSync(path.join(FRONT, 'index.html'), '<!doctype html><script>var a=1;</script><div id="root"></div>');
+
+async function baseTemporal() {
+  const admin = new Pool({ connectionString: ADMIN_URL });
+  const nombre = `mb_test_${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
+  await admin.query(`CREATE DATABASE ${nombre}`);
+  const url = new URL(ADMIN_URL);
+  url.pathname = `/${nombre}`;
+  const pool = new Pool({ connectionString: url.toString() });
+  return {
+    pool,
+    async borrar() { await pool.end(); await admin.query(`DROP DATABASE ${nombre} WITH (FORCE)`); await admin.end(); },
+  };
+}
+
+async function servidor(pool, envExtra = {}) {
+  const cfg = leerConfig({ JWT_SECRET: SECRETO, FRONTEND_DIR: FRONT, PORTADAS_DIR: process.env.PORTADAS_DIR, ...envExtra });
+  cfg.frontendDir = FRONT;
+  await crearTablasBase(pool, cfg);
+  await migrar(pool);
+  const app = crearApp({ pool, cfg, env: {} });
+  const s = await new Promise((r) => { const x = app.listen(0, '127.0.0.1', () => r(x)); });
+  const base = `http://127.0.0.1:${s.address().port}`;
+  const api = async (metodo, ruta, { token, body, raw } = {}) => {
+    const r = await fetch(base + ruta, {
+      method: metodo,
+      redirect: 'manual',
+      headers: { ...(body || raw ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: raw ?? (body ? JSON.stringify(body) : undefined),
+    });
+    const texto = await r.text();
+    let json = null;
+    try { json = JSON.parse(texto); } catch {}
+    return { status: r.status, json, texto, h: r.headers };
+  };
+  return { cfg, api, cerrar: () => new Promise((r) => s.close(r)) };
+}
+
+const opciones = { skip: !ADMIN_URL && 'falta TEST_PG_ADMIN_URL' };
+
+test('instalación nueva: login, roles, libros propios y usuarios', opciones, async (t) => {
+  const db = await baseTemporal();
+  t.after(() => db.borrar());
+  const { cfg, api, cerrar } = await servidor(db.pool);
+  t.after(cerrar);
+
+  await t.test('las tablas se crean y las migraciones se pueden repetir', async () => {
+    await crearTablasBase(db.pool, cfg);
+    const archivos = await migrar(db.pool);
+    assert.ok(archivos.length >= 5);
+    const { rows } = await db.pool.query("SELECT column_name FROM information_schema.columns WHERE table_name='libros'");
+    const cols = rows.map((r) => r.column_name);
+    for (const c of ['portada_url', 'formato', 'estado_lectura', 'leido_en', 'notas', 'categorias', 'isbn']) assert.ok(cols.includes(c), c);
+  });
+
+  const repo = repoUsuarios(db.pool, cfg);
+  await repo.crear({ usuario: 'jurado', nombre: 'Jurado', rol: 'admin', hash: await bcrypt.hash('clave-admin-123', 12) });
+
+  let admin;
+  await t.test('login: correcto, contraseña mala y usuario inexistente', async () => {
+    const mal = await api('POST', '/api/login', { body: { usuario: 'jurado', contrasena: 'otra-cosa-123' } });
+    const nadie = await api('POST', '/api/login', { body: { usuario: 'nadie', contrasena: 'otra-cosa-123' } });
+    assert.equal(mal.status, 401);
+    assert.equal(nadie.status, 401);
+    assert.equal(mal.json.error, nadie.json.error); // no revela si el usuario existe
+    const ok = await api('POST', '/api/login', { body: { usuario: 'JURADO', contrasena: 'clave-admin-123' } });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.json.usuario.rol, 'admin');
+    assert.ok(!('hash' in ok.json.usuario));
+    admin = ok.json.token;
+    const yo = await api('GET', '/api/yo', { token: admin });
+    assert.deepEqual(Object.keys(yo.json.usuario).sort(), ['id', 'nombre', 'rol', 'usuario']);
+  });
+
+  await t.test('tokens raros, vencidos o sin firma correcta: 401', async () => {
+    assert.equal((await api('GET', '/api/libros')).status, 401);
+    const vencido = jwt.sign({ sub: '1', exp: Math.floor(Date.now() / 1000) - 10 }, SECRETO);
+    const r = await api('GET', '/api/libros', { token: vencido });
+    assert.equal(r.status, 401); assert.equal(r.json.codigo, 'vencida');
+    assert.equal((await api('GET', '/api/libros', { token: jwt.sign({ sub: '1' }, 'otra-clave-de-32-caracteres-xxxxxxxx') })).status, 401);
+    const sinFirma = `${Buffer.from('{"alg":"none","typ":"JWT"}').toString('base64url')}.${Buffer.from('{"sub":"1"}').toString('base64url')}.`;
+    assert.equal((await api('GET', '/api/libros', { token: sinFirma })).status, 401);
+  });
+
+  const tokens = {};
+  await t.test('el admin crea usuarios; se validan datos y duplicados', async () => {
+    assert.equal((await api('POST', '/api/usuarios', { token: admin, body: { usuario: 'ana', rol: 'editor', contrasena: 'corta' } })).status, 400);
+    assert.equal((await api('POST', '/api/usuarios', { token: admin, body: { usuario: 'a b', rol: 'editor', contrasena: 'suficiente-123' } })).status, 400);
+    assert.equal((await api('POST', '/api/usuarios', { token: admin, body: { usuario: 'ana', rol: 'jefe', contrasena: 'suficiente-123' } })).status, 400);
+    for (const [usuario, rol] of [['ana', 'editor'], ['beto', 'editor'], ['lucia', 'lector']]) {
+      const r = await api('POST', '/api/usuarios', { token: admin, body: { usuario, nombre: usuario.toUpperCase(), rol, contrasena: `clave-${usuario}-123` } });
+      assert.equal(r.status, 201, usuario);
+      tokens[usuario] = (await api('POST', '/api/login', { body: { usuario, contrasena: `clave-${usuario}-123` } })).json.token;
+    }
+    assert.equal((await api('POST', '/api/usuarios', { token: admin, body: { usuario: 'ANA', rol: 'editor', contrasena: 'suficiente-123' } })).status, 409);
+    const lista = await api('GET', '/api/usuarios', { token: admin });
+    assert.equal(lista.json.usuarios.length, 4);
+    assert.ok(!lista.texto.includes('$2'));
+    assert.equal((await api('GET', '/api/usuarios', { token: tokens.ana })).status, 403);
+  });
+
+  let idLibro;
+  await t.test('cada quien ve y cambia solo sus libros', async () => {
+    const c = await api('POST', '/api/libros', { token: tokens.ana, body: { titulo: 'Natura', usuario_id: 1 } });
+    assert.equal(c.status, 201);
+    idLibro = c.json.id;
+    assert.ok(!('usuario_id' in c.json));
+    assert.equal((await api('GET', '/api/libros', { token: tokens.ana })).json.length, 1);
+    assert.equal((await api('GET', '/api/libros', { token: tokens.beto })).json.length, 0);
+    assert.equal((await api('GET', `/api/libros/${idLibro}`, { token: tokens.beto })).status, 404);
+    assert.equal((await api('PUT', `/api/libros/${idLibro}`, { token: tokens.beto, body: { titulo: 'robado' } })).status, 404);
+    assert.equal((await api('DELETE', `/api/libros/${idLibro}`, { token: tokens.beto })).status, 404);
+    assert.equal((await api('GET', '/api/libros', { token: admin })).json.length, 0); // el admin tampoco ve libros ajenos
+    // el mismo cuerpo que manda la estantería al guardar (toLibroRow)
+    const completo = await api('POST', '/api/libros', { token: tokens.ana, body: {
+      titulo: 'El diseño industrial reconsiderado', autor: 'Tomás Maldonado', descripcion: '', paginas: null, formato: 'fisico',
+      estado_lectura: 'leyendo', nota_resumen: '', notas: [{ id: 'a1', text: 'p. 12', page: '12' }], categorias: ['Diseño'],
+      portada_url: '', contraportada_url: '', portada_ratio: null, isbn: null, editorial: 'Gustavo Gili', via_foto: false,
+    } });
+    assert.equal(completo.status, 201, completo.texto);
+    assert.equal(completo.json.notas[0].text, 'p. 12');
+    assert.equal((await api('DELETE', `/api/libros/${completo.json.id}`, { token: tokens.ana })).status, 200);
+  });
+
+  await t.test('lector: solo ve', async () => {
+    assert.equal((await api('GET', '/api/libros', { token: tokens.lucia })).status, 200);
+    assert.equal((await api('POST', '/api/libros', { token: tokens.lucia, body: { titulo: 'x' } })).status, 403);
+    assert.equal((await api('PUT', `/api/libros/${idLibro}`, { token: tokens.lucia, body: { titulo: 'x' } })).status, 403);
+  });
+
+  await t.test('edición parcial y fecha de lectura', async () => {
+    let r = await api('PUT', `/api/libros/${idLibro}`, { token: tokens.ana, body: { estado_lectura: 'leido', usuario_id: 99, leido_en: '1990-01-01', basura: 1 } });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.estado_lectura, 'leido');
+    assert.ok(r.json.leido_en && !r.json.leido_en.startsWith('1990'));
+    r = await api('PUT', `/api/libros/${idLibro}`, { token: tokens.ana, body: { estado_lectura: 'pendiente', categorias: ['Diseño', 'Diseño', 7] } });
+    assert.equal(r.json.leido_en, null);
+    assert.deepEqual(r.json.categorias, ['Diseño']);
+    assert.equal(r.json.titulo, 'Natura');
+    assert.equal((await api('PUT', `/api/libros/${idLibro}`, { token: tokens.ana, body: { titulo: '   ' } })).status, 400);
+    assert.equal((await api('PUT', `/api/libros/${idLibro}`, { token: tokens.ana, body: { nada: 1 } })).status, 400);
+    const { rows } = await db.pool.query('SELECT usuario_id FROM libros WHERE id = $1', [idLibro]);
+    assert.notEqual(rows[0].usuario_id, 99);
+  });
+
+  await t.test('cambiar el rol o borrar un usuario aplica de inmediato a su sesión', async () => {
+    const ana = (await api('GET', '/api/yo', { token: tokens.ana })).json.usuario;
+    assert.equal((await api('PATCH', `/api/usuarios/${ana.id}`, { token: admin, body: { rol: 'lector' } })).status, 200);
+    assert.equal((await api('POST', '/api/libros', { token: tokens.ana, body: { titulo: 'otro' } })).status, 403);
+    const beto = (await api('GET', '/api/yo', { token: tokens.beto })).json.usuario;
+    assert.equal((await api('DELETE', `/api/usuarios/${beto.id}`, { token: admin })).status, 200);
+    assert.equal((await api('GET', '/api/libros', { token: tokens.beto })).status, 401);
+  });
+
+  await t.test('siempre queda un admin y nadie se borra a sí mismo', async () => {
+    const yo = (await api('GET', '/api/yo', { token: admin })).json.usuario;
+    assert.equal((await api('DELETE', `/api/usuarios/${yo.id}`, { token: admin })).status, 409);
+    assert.equal((await api('PATCH', `/api/usuarios/${yo.id}`, { token: admin, body: { rol: 'editor' } })).status, 409);
+  });
+
+  await t.test('cambiar la propia contraseña', async () => {
+    assert.equal((await api('POST', '/api/yo/contrasena', { token: tokens.lucia, body: { actual: 'mal-mal-mal-1', nueva: 'nueva-clave-lucia' } })).status, 400);
+    assert.equal((await api('POST', '/api/yo/contrasena', { token: tokens.lucia, body: { actual: 'clave-lucia-123', nueva: 'corta' } })).status, 400);
+    assert.equal((await api('POST', '/api/yo/contrasena', { token: tokens.lucia, body: { actual: 'clave-lucia-123', nueva: 'nueva-clave-lucia' } })).status, 200);
+    assert.equal((await api('POST', '/api/login', { body: { usuario: 'lucia', contrasena: 'clave-lucia-123' } })).status, 401);
+    assert.equal((await api('POST', '/api/login', { body: { usuario: 'lucia', contrasena: 'nueva-clave-lucia' } })).status, 200);
+  });
+
+  await t.test('frontend, fotos y errores', async () => {
+    const html = await api('GET', '/');
+    assert.equal(html.status, 200);
+    const csp = html.h.get('content-security-policy');
+    assert.match(csp, /script-src 'self' 'sha256-[A-Za-z0-9+/=]+'/);
+    assert.match(csp, /frame-ancestors 'self'/);
+    assert.equal(html.h.get('x-content-type-options'), 'nosniff');
+    assert.equal((await api('GET', '/cualquier/ruta')).status, 200); // la app maneja sus rutas
+    const vieja = await api('GET', '/estanteria/');
+    assert.equal(vieja.status, 301); assert.equal(vieja.h.get('location'), '/');
+    const no = await api('GET', '/api/no-existe');
+    assert.equal(no.status, 404); assert.ok(no.json);
+    assert.equal((await api('GET', '/api/libros')).h.get('cache-control'), 'no-store');
+    const roto = await api('POST', '/api/login', { raw: '{roto' });
+    assert.equal(roto.status, 400); assert.ok(!/Unexpected|JSON\.parse|at /.test(roto.texto));
+    fs.mkdirSync(process.env.PORTADAS_DIR, { recursive: true });
+    fs.writeFileSync(path.join(process.env.PORTADAS_DIR, 'a.jpg'), Buffer.from([0xff, 0xd8, 0xff]));
+    const foto = await api('GET', '/portadas/a.jpg');
+    assert.equal(foto.status, 200); assert.match(foto.h.get('content-security-policy'), /sandbox/);
+    assert.equal((await api('GET', '/api/salud')).json.ok, true);
+  });
+});
+
+test('login: 5 intentos por minuto por IP', opciones, async (t) => {
+  const db = await baseTemporal();
+  t.after(() => db.borrar());
+  const { api, cerrar } = await servidor(db.pool);
+  t.after(cerrar);
+  const estados = [];
+  for (let i = 0; i < 6; i++) estados.push((await api('POST', '/api/login', { body: { usuario: 'x', contrasena: 'y-y-y-y-y-y' } })).status);
+  assert.deepEqual(estados, [401, 401, 401, 401, 401, 429]);
+});
+
+test('servidor existente: tabla de usuarios propia, roles con otro nombre y hashes viejos', opciones, async (t) => {
+  const db = await baseTemporal();
+  t.after(() => db.borrar());
+  await db.pool.query(`
+    CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT UNIQUE, password_hash TEXT, role TEXT, name TEXT);
+    CREATE TABLE libros (id SERIAL PRIMARY KEY, usuario_id INT REFERENCES users(id), titulo TEXT NOT NULL, autor TEXT,
+      quien TEXT, prio INT, genero TEXT, nota TEXT, comprado BOOLEAN, fecha TIMESTAMP DEFAULT now());
+  `);
+  const viejo = bcrypt.hashSync('clave-de-siempre', 10);
+  await db.pool.query("INSERT INTO users (email, password_hash, role, name) VALUES ('jurado@correo.co', $1, 'administrador', 'Jurado'), ('otro@correo.co', $1, 'editor', 'Otro')", [viejo]);
+  await db.pool.query("INSERT INTO libros (usuario_id, titulo, genero, prio) VALUES (1, 'El idiota', 'Literatura universal', 2)");
+  const env = {
+    USUARIOS_TABLA: 'users', USUARIOS_LOGIN: 'email', USUARIOS_HASH: 'password_hash', USUARIOS_ROL: 'role', USUARIOS_NOMBRE: 'name',
+    ROL_ADMIN: 'administrador',
+  };
+  const { api, cerrar } = await servidor(db.pool, env);
+  t.after(cerrar);
+
+  assert.equal((await db.pool.query("SELECT to_regclass('public.usuarios') AS t")).rows[0].t, null); // no creó otra tabla
+  const r = await api('POST', '/api/login', { body: { usuario: 'Jurado@Correo.co', contrasena: 'clave-de-siempre' } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.usuario, { id: 1, usuario: 'jurado@correo.co', nombre: 'Jurado', rol: 'admin' });
+  await new Promise((s) => setTimeout(s, 300));
+  const { rows } = await db.pool.query('SELECT password_hash FROM users WHERE id = 1');
+  assert.equal(bcrypt.getRounds(rows[0].password_hash), 12); // se rehízo con costo 12
+  const libros = await api('GET', '/api/libros', { token: r.json.token });
+  assert.equal(libros.json[0].titulo, 'El idiota');
+  assert.equal(libros.json[0].formato, 'fisico'); // las migraciones agregaron las columnas nuevas
+  // crear un usuario guarda el rol con el nombre que usa la base
+  const c = await api('POST', '/api/usuarios', { token: r.json.token, body: { usuario: 'prueba@correo.co', rol: 'admin', contrasena: 'clave-prueba-123' } });
+  assert.equal(c.status, 201);
+  assert.equal((await db.pool.query('SELECT role FROM users WHERE id = $1', [c.json.usuario.id])).rows[0].role, 'administrador');
+  // borrar a quien tiene libros: no se puede (llave foránea), se explica
+  const b = await api('DELETE', '/api/usuarios/1', { token: c.json.token ?? (await api('POST', '/api/login', { body: { usuario: 'prueba@correo.co', contrasena: 'clave-prueba-123' } })).json.token });
+  assert.equal(b.status, 409); assert.equal(b.json.codigo, 'tiene_libros');
+
+  await t.test('si la tabla configurada no existe, no arranca', async () => {
+    const cfg = leerConfig({ JWT_SECRET: SECRETO, USUARIOS_TABLA: 'no_existe' });
+    await assert.rejects(crearTablasBase(db.pool, cfg), /No existe la tabla de usuarios "no_existe"/);
+  });
+});
+
+test('configuración: secreto corto o nombres raros no arrancan', () => {
+  assert.throws(() => leerConfig({ JWT_SECRET: 'corto' }), /JWT_SECRET/);
+  assert.throws(() => leerConfig({ JWT_SECRET: SECRETO, USUARIOS_TABLA: 'users; DROP TABLE libros' }), /USUARIOS_TABLA/);
+});

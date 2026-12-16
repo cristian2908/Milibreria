@@ -6,6 +6,7 @@
     "dev": "vite",
     "build": "vite build",
     "build:demo": "vite build --mode demo",
+    "build:app": "vite build --mode app",
     "preview": "vite preview"
   },
   "keywords": [],

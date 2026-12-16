@@ -1,0 +1,21 @@
+{
+  "name": "mi-biblioteca-api",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Mi Biblioteca: API, inicio de sesión y frontend en un solo servidor",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "crear-usuario": "node crear-usuario.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.23.1"
+  }
+}

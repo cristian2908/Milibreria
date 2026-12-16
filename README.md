@@ -1,11 +1,40 @@
-# Mi Biblioteca · Estantería 3D (Fase 1)
+# Mi Biblioteca
 
-> **Estado del repositorio (nov 2026):** por ahora contiene el módulo **Estantería 3D**
-> (`estanteria/`), las rutas nuevas de la API (`api/estanteria-routes.js`) y sus
-> migraciones (`api/migrations/`). El resto de Mi Biblioteca que corre en el servidor
-> (API original `api/index.js`, frontend actual, `docker-compose`) todavía no está aquí.
+> **Estado del repositorio (dic 2026):** contiene la **app completa nueva**: API con inicio de
+> sesión y 3 roles (`api/server.js`), el frontend con la estantería 3D (`estanteria/`) y la
+> guía para reemplazar la app vieja del servidor usando la misma base y los mismos usuarios
+> (`MIGRAR.md`). El código de la app vieja no está aquí.
 >
 > Secretos: la configuración va en un `.env` que **no** se sube (ver `.env.example`).
+
+## App completa (inicio de sesión + estantería)
+
+```
+api/server.js            API, inicio de sesión y frontend en un solo proceso (puerto 3000)
+api/auth.js              login con bcrypt y JWT, límite de intentos fallidos, roles admin/editor/lector
+api/usuarios-routes.js   administrar usuarios (solo admin)
+api/libros-routes.js     ver, editar y borrar solo los libros propios
+api/crear-usuario.js     crear una cuenta desde la consola (la contraseña no se ve al escribirla)
+api/test/                pruebas con PostgreSQL de verdad
+estanteria/src/auth/     pantalla de inicio de sesión, cambiar contraseña y usuarios
+Dockerfile               imagen con todo (frontend compilado + API)
+docker-compose.app.yml   ejemplo para correrla al lado de la app vieja
+MIGRAR.md                guía para Claude Code en el servidor
+```
+
+- **Usuarios:** se reusa la tabla del servidor (nombres configurables en `.env`). Cada persona
+  tiene su propia estantería. Admin administra usuarios; editor agrega y edita sus libros;
+  lector solo ve.
+- **Probar en tu computador:**
+  ```bash
+  cd estanteria && npm install && npm run build:app
+  cd ../api && npm install
+  cp ../.env.example .env   # completa DATABASE_URL o POSTGRES_* y JWT_SECRET
+  node --env-file=.env crear-usuario.js
+  node --env-file=.env server.js        # http://localhost:3000
+  ```
+- **Pruebas:** `cd api && TEST_PG_ADMIN_URL=postgres://postgres@localhost:5432/postgres npm test`
+  (crea y borra bases temporales `mb_test_*`).
 
 Actualización de Mi Biblioteca: una estantería interactiva donde cada libro sale del
 estante, gira hacia ti, muestra portada y contraportada y vuelve a su sitio.

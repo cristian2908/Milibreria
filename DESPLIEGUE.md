@@ -164,7 +164,10 @@ En pocas líneas:
   «Leer con IA».
 - Cómo volver atrás: restaurar las copias `.bak-…`, el `dist` anterior, y reiniciar.
 
-### 11. Después: seguridad
+### 11. Después: app completa y seguridad
+
+Para pasar a la app nueva con inicio de sesión (reemplaza a la vieja, con los mismos usuarios
+y la misma base), sigue `MIGRAR.md`.
 
 Cuando la estantería funcione, sigue `SEGURIDAD.md` (revisión de los 20 puntos de seguridad
 del servidor; primero solo mira y luego propone cada arreglo con un sí).

@@ -9,6 +9,12 @@ que no están en el repositorio. Lo que sí está en el repositorio ya se corrig
 Haz primero `DESPLIEGUE.md` si todavía no se hizo: esta tarea supone que la estantería y
 `api/estanteria-routes.js` ya están montadas.
 
+**Si ya se cambió a la app nueva (`MIGRAR.md`),** su código ya cubre los puntos 6, 7, 8, 9, 10,
+11, 12, 13, 14, 17 y 18 (con pruebas en `api/test/`): contraseñas con bcrypt, login con límite de
+intentos fallidos, todas las rutas con sesión, cada quien solo sus libros, roles leídos de la base
+en cada pedido, encabezados y CSP puestos por la app. En ese caso revisa sobre todo 1, 3, 5, 16, 19
+y 20.
+
 ## Reglas
 
 1. **Primero solo mirar.** La parte A no cambia nada: lee, busca y arma el informe.

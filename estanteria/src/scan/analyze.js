@@ -3,6 +3,7 @@
 // 2) En tu servidor: POST /api/libros/analizar (la API usa OpenRouter gratis o Claude).
 import { buildScanPrompt, parseScan } from './prompt.js';
 
+import { avisarSiVencida } from '../auth/session.js';
 const API = import.meta.env.VITE_API_URL || '/api';
 let samplePromise = null;
 
@@ -60,6 +61,7 @@ export async function analyzeCovers({ front, back }, { source, token, signal, ca
     body: JSON.stringify({ portada: front.dataUrl, contraportada: back?.dataUrl || null, categorias: categories, idioma: lang }),
   });
   if (!r.ok) {
+    avisarSiVencida(r);
     const code = r.status === 429 ? 'rate_limited' : r.status === 503 ? 'unavailable' : 'failed';
     throw Object.assign(new Error(`API ${r.status}`), { code });
   }

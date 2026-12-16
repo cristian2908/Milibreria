@@ -7,6 +7,7 @@
 node_modules/
 dist/
 dist-demo/
+dist-app/
 *.zip
 
 # Datos del servidor (van en las copias de seguridad, no en Git)

@@ -35,7 +35,7 @@ const MAX_IMG_BYTES = 4 * 1024 * 1024;
 function limpiarCategorias(v) {
   if (!Array.isArray(v)) return [];
   const seen = new Set();
-  return v.map((c) => String(c || '').replace(/\s+/g, ' ').trim().slice(0, 40))
+  return v.filter((c) => typeof c === 'string').map((c) => c.replace(/\s+/g, ' ').trim().slice(0, 40))
     .filter((c) => c && !seen.has(c.toLowerCase()) && seen.add(c.toLowerCase()))
     .slice(0, 12);
 }
@@ -262,6 +262,45 @@ function parseJson(text) {
   return JSON.parse(s.slice(a, b + 1));
 }
 
+// ── Validación de un libro (crear y editar) ─────────────────────────────
+// Solo estas columnas llegan a la base; usuario_id, id y leido_en del navegador se ignoran.
+const COLUMNAS_LIBRO = ['titulo', 'autor', 'quien', 'prio', 'genero', 'nota', 'comprado', 'via_foto',
+  'descripcion', 'paginas', 'portada_url', 'contraportada_url', 'portada_ratio', 'color_lomo', 'orden_estante',
+  'formato', 'estado_lectura', 'nota_resumen', 'notas', 'categorias', 'isbn', 'editorial'];
+const LARGOS = { autor: 300, quien: 120, prio: 20, genero: 200, nota: 2000, descripcion: 4000, nota_resumen: 1500, editorial: 200 };
+const ESTADOS = ['pendiente', 'leyendo', 'leido'];
+
+/**
+ * Limpia los campos de un libro. Al crear (parcial=false) pone valores por defecto;
+ * al editar (parcial=true) solo devuelve los campos que vinieron y son válidos.
+ */
+function limpiarLibro(b, { parcial = false } = {}) {
+  const tiene = (k) => !parcial || Object.prototype.hasOwnProperty.call(b, k);
+  const v = {};
+  for (const [k, max] of Object.entries(LARGOS)) if (tiene(k)) v[k] = texto(b[k], max);
+  if (tiene('titulo')) {
+    v.titulo = typeof b.titulo === 'string' && b.titulo.trim() ? b.titulo.replace(/\u0000/g, '').trim().slice(0, 300) : undefined;
+  }
+  if (tiene('comprado')) v.comprado = typeof b.comprado === 'boolean' ? b.comprado : undefined;
+  if (tiene('via_foto')) v.via_foto = typeof b.via_foto === 'boolean' ? b.via_foto : undefined;
+  if (tiene('color_lomo')) {
+    v.color_lomo = typeof b.color_lomo === 'string' && /^#[0-9a-f]{6}$/i.test(b.color_lomo) ? b.color_lomo
+      : b.color_lomo === '' ? '' : undefined;
+  }
+  if (tiene('paginas')) v.paginas = Number.isFinite(+b.paginas) && +b.paginas > 0 && +b.paginas <= 5000 ? Math.round(+b.paginas) : null;
+  if (tiene('orden_estante')) v.orden_estante = Number.isInteger(+b.orden_estante) && b.orden_estante !== null && b.orden_estante !== '' ? +b.orden_estante : null;
+  if (tiene('formato')) v.formato = ['fisico', 'virtual'].includes(b.formato) ? b.formato : parcial ? undefined : 'fisico';
+  if (tiene('estado_lectura')) v.estado_lectura = ESTADOS.includes(b.estado_lectura) ? b.estado_lectura : parcial ? undefined : 'pendiente';
+  if (tiene('portada_ratio')) v.portada_ratio = +b.portada_ratio > 0.4 && +b.portada_ratio < 1.3 ? +b.portada_ratio : null;
+  if (tiene('portada_url')) v.portada_url = urlImagen(b.portada_url);
+  if (tiene('contraportada_url')) v.contraportada_url = urlImagen(b.contraportada_url);
+  if (tiene('isbn')) v.isbn = b.isbn ? String(b.isbn).replace(/[^\dX]/gi, '').slice(0, 13) || null : null;
+  if (tiene('notas')) v.notas = b.notas !== undefined ? limpiarNotas(b.notas) : undefined;
+  if (tiene('categorias')) v.categorias = b.categorias !== undefined ? limpiarCategorias(b.categorias) : undefined;
+  for (const k of Object.keys(v)) if (v[k] === undefined) delete v[k];
+  return v;
+}
+
 module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, puedeEditar = (req) => req.user?.rol !== 'lector' } = {}) {
   if (!auth) throw new Error('estanteria-routes: falta el middleware auth');
   // El cuerpo se lee DESPUÉS de verificar el token: nadie sin sesión puede mandar 12 MB.
@@ -328,34 +367,13 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
 
   // ── Crear libro con todos los campos de la estantería ────────────────
   // Si ya tienes POST /api/libros, reemplázalo por este o copia la lista de columnas.
-  const COLS = ['titulo', 'autor', 'quien', 'prio', 'genero', 'nota', 'comprado', 'via_foto',
-    'descripcion', 'paginas', 'portada_url', 'contraportada_url', 'portada_ratio', 'color_lomo',
-    'formato', 'estado_lectura', 'nota_resumen', 'notas', 'categorias', 'isbn', 'editorial'];
-
-  // Largo máximo de cada campo de texto; lo que no esté en COLS nunca llega a la base
-  // (usuario_id, id o leido_en enviados por el navegador se ignoran).
-  const LARGOS = { autor: 300, quien: 120, prio: 20, genero: 200, nota: 2000, descripcion: 4000, nota_resumen: 1500, editorial: 200 };
+  const soloObjeto = (b) => (b && typeof b === 'object' && !Array.isArray(b) ? b : {});
 
   app.post('/api/libros', auth, soloEditores, limiteCrear, express.json({ limit: '1mb' }), async (req, res) => {
-    const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const b = soloObjeto(req.body);
     if (typeof b.titulo !== 'string' || !b.titulo.trim()) return res.status(400).json({ error: 'El título es obligatorio' });
-    const v = {
-      ...Object.fromEntries(Object.entries(LARGOS).map(([k, max]) => [k, texto(b[k], max)])),
-      comprado: typeof b.comprado === 'boolean' ? b.comprado : undefined,
-      via_foto: typeof b.via_foto === 'boolean' ? b.via_foto : undefined,
-      color_lomo: typeof b.color_lomo === 'string' && /^#[0-9a-f]{6}$/i.test(b.color_lomo) ? b.color_lomo : undefined,
-      titulo: b.titulo.replace(/\u0000/g, '').trim().slice(0, 300),
-      paginas: Number.isFinite(+b.paginas) && +b.paginas > 0 && +b.paginas <= 5000 ? Math.round(+b.paginas) : null,
-      formato: b.formato === 'virtual' ? 'virtual' : 'fisico',
-      estado_lectura: ['pendiente', 'leyendo', 'leido'].includes(b.estado_lectura) ? b.estado_lectura : 'pendiente',
-      portada_ratio: +b.portada_ratio > 0.4 && +b.portada_ratio < 1.3 ? +b.portada_ratio : null,
-      portada_url: urlImagen(b.portada_url),
-      contraportada_url: urlImagen(b.contraportada_url),
-      isbn: b.isbn ? String(b.isbn).replace(/[^\dX]/gi, '').slice(0, 13) : null,
-      notas: b.notas !== undefined ? limpiarNotas(b.notas) : undefined,
-      categorias: b.categorias !== undefined ? limpiarCategorias(b.categorias) : undefined,
-    };
-    const cols = COLS.filter((c) => v[c] !== undefined);
+    const v = limpiarLibro(b);
+    const cols = COLUMNAS_LIBRO.filter((c) => v[c] !== undefined);
     const vals = cols.map((c) => v[c]);
     cols.push('usuario_id'); vals.push(req.user.id);
     if (v.estado_lectura === 'leido') { cols.push('leido_en'); vals.push(new Date()); }
@@ -371,4 +389,4 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
       res.status(500).json({ error: 'No se pudo guardar el libro' });
     }
   });
-}, { limpiarNotas, limpiarCategorias, completarDesdeTexto, isbnValido, respaldadoPorTexto, parseDataUrl, urlImagen, limitador });
+}, { limpiarNotas, limpiarCategorias, completarDesdeTexto, isbnValido, respaldadoPorTexto, parseDataUrl, urlImagen, limitador, limpiarLibro, COLUMNAS_LIBRO, ESTADOS });

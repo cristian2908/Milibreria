@@ -1,6 +1,7 @@
 // Adaptador entre la API de Mi Biblioteca (/api/libros) y la estantería.
 // Requiere las migraciones 002, 003 y 004 de api/migrations.
 import { normFormat, normStatus } from '../bookshelf/status.js';
+import { avisarSiVencida } from '../auth/session.js';
 
 const API = import.meta.env.VITE_API_URL || '/api';
 
@@ -79,9 +80,17 @@ export function toLibroPatch(patch) {
 
 const auth = (token) => (token ? { Authorization: `Bearer ${token}` } : {});
 
+/** Error con el código HTTP; un 401 con sesión avisa que venció (la app vuelve al login). */
+function fallo(res, prefijo = 'API') {
+  avisarSiVencida(res);
+  const e = new Error(`${prefijo} ${res.status}`);
+  e.status = res.status;
+  return e;
+}
+
 export async function fetchLibros(token) {
   const res = await fetch(`${API}/libros`, { headers: auth(token) });
-  if (!res.ok) throw new Error(`API ${res.status}`);
+  if (!res.ok) throw fallo(res);
   const data = await res.json();
   const rows = Array.isArray(data) ? data : data.libros || data.rows || [];
   return rows.map(fromLibro);
@@ -93,7 +102,7 @@ export async function updateLibro(id, patch, token) {
     headers: { 'Content-Type': 'application/json', ...auth(token) },
     body: JSON.stringify(toLibroPatch(patch)),
   });
-  if (!res.ok) throw new Error(`API ${res.status}`);
+  if (!res.ok) throw fallo(res);
   return res.json().catch(() => ({}));
 }
 
@@ -115,7 +124,7 @@ export async function uploadImagen(dataUrl, token) {
     headers: { 'Content-Type': 'application/json', ...auth(token) },
     body: JSON.stringify({ imagen: dataUrl }),
   });
-  if (!res.ok) throw new Error(`Subida ${res.status}`);
+  if (!res.ok) throw fallo(res, 'Subida');
   return (await res.json()).url;
 }
 
@@ -128,14 +137,14 @@ export async function createLibro(book, token) {
     headers: { 'Content-Type': 'application/json', ...auth(token) },
     body: JSON.stringify(toLibroRow(body)),
   });
-  if (!res.ok) throw new Error(`API ${res.status}`);
+  if (!res.ok) throw fallo(res);
   const row = await res.json();
   return fromLibro(row.libro || row);
 }
 
 export async function deleteLibro(id, token) {
   const res = await fetch(`${API}/libros/${encodeURIComponent(id)}`, { method: 'DELETE', headers: auth(token) });
-  if (!res.ok) throw new Error(`API ${res.status}`);
+  if (!res.ok) throw fallo(res);
 }
 
 // ── Modo demo: los cambios se guardan solo en este navegador ──────────────

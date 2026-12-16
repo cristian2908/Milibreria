@@ -1,0 +1,21 @@
+# Ejemplo: la app nueva como un servicio más, AL LADO de la vieja y usando la misma base.
+# No reemplaza tu docker-compose.yml: MIGRAR.md explica cómo agregar este bloque al tuyo.
+#
+# Con el puerto 8081 se prueba desde la red de la casa (http://IP-del-servidor:8081)
+# sin tocar Nginx ni la app vieja. Cuando todo esté bien, Nginx pasa a apuntar aquí.
+
+services:
+  app-nueva:
+    build: .                     # carpeta del repositorio Milibreria
+    env_file: .env               # el mismo .env del servidor (JWT_SECRET, POSTGRES_*, claves de IA)
+    environment:
+      DB_HOST: db                # nombre del servicio de PostgreSQL en tu docker-compose
+      PORT: 3000
+      TRUST_PROXY: 1
+    volumes:
+      - ./portadas:/app/api/portadas   # la misma carpeta de fotos que ya sirve Nginx
+    ports:
+      - "8081:3000"              # solo para probar; quítalo cuando Nginx apunte a la app nueva
+    depends_on:
+      - db
+    restart: unless-stopped
