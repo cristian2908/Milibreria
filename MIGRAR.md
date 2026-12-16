@@ -58,6 +58,16 @@ ROL_ADMIN=…        ROL_EDITOR=…    ROL_LECTOR=…
    (`awk -F= '/^JWT_SECRET=/{print length($2)}' .env`). Si tiene menos de 32 caracteres, la app
    nueva no arranca: pídele a Jurado que genere uno nuevo con `openssl rand -base64 48` y que
    **él** lo escriba en el `.env` (las sesiones abiertas se cierran; nada más cambia).
+   **Clave de OpenRouter** (para «Leer con IA»): comprueba si existe, sin mostrarla:
+   `grep -q '^OPENROUTER_API_KEY=.' .env && echo true || echo false`. Si no existe, pídele a
+   Jurado que cree una clave gratis en https://openrouter.ai/keys y que corra **él mismo**, en la
+   carpeta del `docker-compose.yml` (en Claude Code, con `!` delante; la clave no se ve):
+
+   ```bash
+   read -rs -p "Clave de OpenRouter: " K && printf '\nOPENROUTER_API_KEY=%s\nIA_PROVEEDOR=auto\n' "$K" >> .env && unset K
+   ```
+
+   Sin clave la app funciona igual, pero «Leer con IA» queda desactivado.
 8. **Servicio nuevo en `docker-compose.yml`:** copia el bloque `app-nueva` de
    `docker-compose.app.yml`, con:
    - `build:` apuntando a `~/Milibreria` (ruta absoluta o relativa al compose);
