@@ -67,8 +67,8 @@ ROL_ADMIN=…        ROL_EDITOR=…    ROL_LECTOR=…
    read -rs -p "Clave de OpenRouter: " K && printf '\nOPENROUTER_API_KEY=%s\nIA_PROVEEDOR=auto\n' "$K" >> .env && unset K
    ```
 
-   Sin clave la app funciona igual: las fotos se leen con el lector local (paso 8) y solo
-   «Leer lomos» (pestaña Estante) queda desactivado. La clave es opcional.
+   Sin clave la app funciona igual: las fotos y los lomos se leen con el lector local (paso 8).
+   La clave es opcional (respaldo cuando el lector no encuentra nada).
 8. **Servicio nuevo en `docker-compose.yml`:** copia los bloques `app-nueva` y `lector` de
    `docker-compose.app.yml` (el lector lee el código de barras ISBN y el texto impreso de las
    fotos, gratis y sin IA; ocupa hasta 600 MB de RAM solo mientras lee texto), con:
@@ -95,8 +95,9 @@ ROL_ADMIN=…        ROL_EDITOR=…    ROL_LECTOR=…
       Wi-Fi), entra con su usuario y contraseña de siempre y revisa que estén sus libros.
     - En «Menú → Usuarios» (solo admin) revisa que estén todas las cuentas con su rol.
     - **Lector:** Agregar → Con fotos → foto de la contraportada con el código de barras →
-      «Leer datos de la foto». Debe llenar título, autor y páginas desde Open Library. Si dice que
-      no se pudo leer, mira `docker compose logs --tail 30 lector app-nueva`.
+      «Leer datos de la foto». Debe llenar título, autor y páginas desde Open Library. Luego
+      Agregar → Estante → foto de un estante → «Leer lomos». Si dice que no se pudo leer, mira
+      `docker compose logs --tail 30 lector app-nueva`.
     - La app vieja sigue respondiendo como antes.
     - Si nadie tiene rol admin, crea uno sin que la contraseña quede en pantalla:
       `docker compose exec app-nueva node crear-usuario.js` (la escribe Jurado).

@@ -301,7 +301,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
             onSave={(b) => onSave(canUpload ? b : { ...b, spine: '' })}
             onDone={() => { reset(); onClose(); }}
             onCancel={() => { reset(); onClose(); }}
-            source={source} token={token} categories={categories} existingTitles={existingTitles} canScan={canShelf === false ? false : canScan}
+            source={source} token={token} categories={categories} existingTitles={existingTitles} canScan={canShelf === false ? false : canScan} provider={provider}
           />
         ) : (<>
         <div className="sheet-body">

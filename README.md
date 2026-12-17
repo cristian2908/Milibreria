@@ -268,11 +268,16 @@ salir a internet y sin claves. Al tocar **«Leer datos de la foto»**:
    (`api/catalogo.js`: Open Library y Google Books, con caché). Es exacto.
 3. Sin ISBN, lee el texto de la portada (título y autor probables) y muestra hasta **5 libros del
    catálogo** que coinciden para que el usuario elija; al elegir, se completan sus datos.
-4. Si no encuentra nada y hay IA configurada (OpenRouter o Claude), se intenta con IA. La pestaña
-   **Estante** (lomos) sí necesita IA.
+4. Si no encuentra nada y hay IA configurada (OpenRouter o Claude), se intenta con IA.
+
+En la pestaña **Estante** («Leer lomos») el lector gira la foto 90° en los dos sentidos y lee el texto
+de cada lomo (autor y título); la posición de cada texto da la caja del lomo para recortarlo con sus
+colores. Cada lomo se busca en el catálogo, y el título del catálogo **solo se usa si está escrito en
+el lomo** (así «Los dragones del Edén» no se cambia por «The Dragons of Eden»); si no, queda el texto
+leído para revisar. Con la foto real de 12 lomos leyó los 12 en ~2,5 s y ~400 MB de RAM.
 
 Medido con fotos reales: el código de barras se lee en ~0,1 s; el texto en 0,5–2,5 s, con un pico
-de ~450 MB de RAM (el contenedor tiene un tope de 600 MB y libera el lector de texto tras 10 min
+de ~410 MB de RAM (el contenedor tiene un tope de 600 MB y libera el lector de texto tras 10 min
 sin uso). Limitación: el lector de texto no reconoce tildes ni la ñ y a veces pega palabras
 («AGUJEROSNEGROS»); por eso con texto el usuario confirma el libro del catálogo.
 

@@ -8,7 +8,7 @@
 // salen del catálogo; sin ISBN, se devuelven el título y autor leídos y hasta 5 libros
 // del catálogo que coinciden, para que el usuario elija. Nada se inventa.
 
-const { buscarIsbnGuardado, buscarPorTexto } = require('./catalogo');
+const { buscarIsbnGuardado, buscarPorTexto, sinTildes } = require('./catalogo');
 
 const TIMEOUT_MS = 30000;
 
@@ -18,10 +18,10 @@ function lectorUrl(env = process.env) {
 }
 
 /** Envía una foto ({ buf, mime, ext } de parseDataUrl) al lector. */
-async function leerFoto(url, img, fetchImpl = fetch) {
+async function leerFoto(url, img, fetchImpl = fetch, ruta = 'leer') {
   const form = new FormData();
   form.append('foto', new Blob([img.buf], { type: img.mime }), `foto.${img.ext}`);
-  const r = await fetchImpl(`${url}/leer`, { method: 'POST', body: form, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const r = await fetchImpl(`${url}/${ruta}`, { method: 'POST', body: form, signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!r.ok) throw new Error(`lector ${r.status}`);
   return r.json();
 }
@@ -76,6 +76,86 @@ async function leerConLector({ front, back }, { env = process.env, fetchImpl = f
   };
 }
 
+// ── Foto del estante: varios lomos ──────────────────────────────────────
+const plano = (s) => sinTildes(s).replace(/[^a-z0-9]/g, '');
+
+/** «LOS DRAGONES DELEDEN» → «Los dragones deleden» (solo si viene casi todo en mayúsculas) */
+function tipoOracion(t) {
+  // el OCR escribe la Í de una palabra en mayúsculas como «i» minúscula: «PARTiCULA»
+  t = t.replace(/\b([A-ZÑ]*)i([A-ZÑ]*)\b/g, (m, a, b) => ((a + b).length >= 2 ? `${a}Í${b}` : m));
+  const letras = t.replace(/[^A-Za-zÀ-ÿ]/g, '');
+  if (!letras || letras.replace(/[^A-ZÀ-Þ]/g, '').length < letras.length * 0.7) return t;
+  const m = t.toLowerCase();
+  return m.charAt(0).toUpperCase() + m.slice(1);
+}
+
+/**
+ * Compara el texto de un lomo con los libros del catálogo. Solo se usa el título del
+ * catálogo si de verdad está escrito en el lomo (sin tildes ni espacios, que el OCR pierde),
+ * para no cambiar «Los dragones del Edén» por «The Dragons of Eden».
+ */
+function coincidir(texto, candidatos) {
+  const n = plano(texto);
+  const autores = (c) => String(c.autor || '').split(/,\s*/).filter(Boolean);
+  const autorEn = (a) => { const p = plano(a); const ap = plano(a.split(/\s+/).pop()); return (p.length >= 4 && n.includes(p)) || (ap.length >= 4 && n.includes(ap)); };
+  const tituloEn = (c) => { const t = plano(String(c.titulo || '').split(':')[0]); return t.length >= 4 && n.includes(t); };
+  for (const c of candidatos) {
+    const conAutor = autores(c).some(autorEn);
+    if (tituloEn(c)) {
+      return { titulo: String(c.titulo).split(':')[0].trim(), autor: conAutor ? c.autor : null, isbn: c.isbn || null, confianza: conAutor ? 'alta' : 'media' };
+    }
+  }
+  // el autor sí aparece: se separa del título leído (en el lomo suele ir primero)
+  for (const c of candidatos) {
+    const nombres = autores(c).filter(autorEn);
+    if (!nombres.length) continue;
+    const palabras = texto.split(/\s+/);
+    // corte: la palabra donde aparece por primera vez el apellido de cada autor (el OCR a veces pega palabras)
+    let corte = 0, acumulado = '';
+    const vistos = new Set();
+    for (let i = 0; i < Math.min(palabras.length - 1, 7); i++) {
+      acumulado += plano(palabras[i]);
+      for (const a of nombres) {
+        if (!vistos.has(a) && acumulado.includes(plano(a.split(/\s+/).pop()))) { vistos.add(a); corte = i + 1; }
+      }
+    }
+    const resto = palabras.slice(corte).join(' ').replace(/^[YyEe&]\s+/, '');
+    if (corte && resto) return { titulo: tipoOracion(resto), autor: nombres.join(', '), isbn: null, confianza: 'media' };
+  }
+  return { titulo: tipoOracion(texto), autor: null, isbn: null, confianza: 'baja' };
+}
+
+/** Ejecuta fn sobre la lista con a lo sumo n a la vez (amable con Open Library). */
+async function enParalelo(lista, n, fn) {
+  const out = new Array(lista.length);
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, lista.length) }, async () => {
+    while (i < lista.length) { const k = i++; out[k] = await fn(lista[k], k); }
+  }));
+  return out;
+}
+
+/**
+ * Lee los lomos de una foto del estante con el lector local y busca cada uno en el catálogo.
+ * Devuelve [{ titulo, autor, editorial, isbn, caja, categorias, confianza, texto }] (formato de la IA).
+ */
+async function leerLomosConLector(foto, { env = process.env, fetchImpl = fetch } = {}) {
+  const url = lectorUrl(env);
+  if (!url) return [];
+  const r = await leerFoto(url, foto, fetchImpl, 'lomos');
+  const lomos = (Array.isArray(r?.lomos) ? r.lomos : []).filter((l) => typeof l?.texto === 'string' && l.texto.trim()).slice(0, 60);
+  return enParalelo(lomos, 4, async (l) => {
+    const texto = l.texto.replace(/\s+/g, ' ').trim().slice(0, 200);
+    let candidatos = [];
+    try { candidatos = await buscarPorTexto(texto, null, { fetchImpl, libre: true }); } catch (e) { console.error('lomos catálogo:', e.message); }
+    const m = coincidir(texto, candidatos);
+    const c = l.caja || {};
+    const num = (v) => (Number.isFinite(+v) ? Math.min(1, Math.max(0, +v)) : null);
+    const caja = ['x', 'y', 'w', 'h'].every((k) => num(c[k]) !== null) ? { x: num(c.x), y: num(c.y), w: num(c.w), h: num(c.h) } : null;
+    return { titulo: m.titulo, autor: m.autor, editorial: null, isbn: m.isbn, caja, categorias: [], confianza: m.confianza, texto };
+  });
+}
+
 /** ¿Responde el lector? (para la ruta de estado) */
 async function lectorDisponible(env = process.env, fetchImpl = fetch) {
   const url = lectorUrl(env);
@@ -86,4 +166,4 @@ async function lectorDisponible(env = process.env, fetchImpl = fetch) {
   } catch { return false; }
 }
 
-module.exports = { leerConLector, lectorDisponible, lectorUrl };
+module.exports = { leerConLector, leerLomosConLector, lectorDisponible, lectorUrl, coincidir };

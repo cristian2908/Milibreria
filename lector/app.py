@@ -5,6 +5,7 @@ No sale a internet: los datos del catálogo (Open Library / Google Books) los bu
 de Node con el ISBN o con el título leído aquí.
 
   POST /leer   (multipart, campo "foto")  -> { metodo, isbn, leido: { titulo, autor, lineas }, ms }
+  POST /lomos  (multipart, campo "foto")  -> { lomos: [{ texto, caja: {x,y,w,h}, confianza }], ms }
   GET  /salud                              -> estado y memoria usada
 
 Basado en el lector «lector-libros» (zxing-cpp + RapidOCR).
@@ -19,6 +20,9 @@ from fastapi import FastAPI, UploadFile, File, HTTPException
 # ---------- configuración (variables de entorno) ----------
 LADO_OCR    = int(os.getenv("LADO_MAX", "1024"))    # la foto se reduce a esto para el OCR (menos RAM)
 LADO_BARRAS = int(os.getenv("LADO_BARRAS", "3000"))  # el código de barras se busca casi a tamaño real
+LADO_LOMOS  = int(os.getenv("LADO_LOMOS", "1600"))   # foto del estante: los títulos de los lomos son chicos
+LADO_DET    = int(os.getenv("LADO_DETECCION", "1024"))  # dónde hay texto se busca en una copia de este tamaño (RAM);
+                                                       # las letras se leen después con la resolución completa
 HILOS       = int(os.getenv("HILOS", "2"))           # núcleos para el OCR
 OCIO_SEG    = int(os.getenv("DESCARGAR_OCR_TRAS", "600"))  # libera el OCR si no se usa
 MAX_BYTES   = 15 * 1024 * 1024
@@ -33,7 +37,8 @@ def ocr():
     with _ocr_lock:
         if _ocr is None:
             from rapidocr_onnxruntime import RapidOCR
-            _ocr = RapidOCR(intra_op_num_threads=HILOS, inter_op_num_threads=1)
+            _ocr = RapidOCR(intra_op_num_threads=HILOS, inter_op_num_threads=1,
+                            det_model_path=None, det_limit_side_len=LADO_DET, det_limit_type="max")
         _ocr_uso = time.time()
         return _ocr
 
@@ -169,6 +174,139 @@ def leer(foto: UploadFile = File(...)):
     return {"metodo": "isbn_texto" if isbn else "texto", "isbn": isbn,
             "leido": {"titulo": titulo, "autor": autor, "lineas": [l["texto"] for l in lineas][:80]},
             "ms": round((time.time() - t0) * 1000)}
+
+# ---------- lomos (foto del estante) ----------
+def _lineas_giradas(img: Image.Image, sentido):
+    """OCR con la foto girada 90°: el texto de los lomos queda horizontal.
+    Devuelve cada línea con su posición en la foto ORIGINAL (fracciones 0–1):
+    a..b a lo ancho del estante (eje x) y c..d a lo alto (eje y)."""
+    r = img.transpose(Image.Transpose.ROTATE_270 if sentido == "horario" else Image.Transpose.ROTATE_90)
+    res, _ = ocr()(np.array(r))
+    W2, H2 = r.size
+    out = []
+    for caja, texto, conf in res or []:
+        t, conf = limpiar(texto), float(conf)
+        letras = len(re.sub(r"[^A-Za-zÀ-ÿ]", "", t))
+        if conf < 0.6 or letras < 3 or MARCAS.match(t):
+            continue
+        xs = [p[0] / W2 for p in caja]; ys = [p[1] / H2 for p in caja]
+        if sentido == "horario":    # (x, y) -> (H-1-y, x): y' = x, x' = 1 - y
+            a, b, c, d = min(ys), max(ys), 1 - max(xs), 1 - min(xs)
+        else:                       # (x, y) -> (y, W-1-x): y' = 1 - x, x' = y
+            a, b, c, d = 1 - max(ys), 1 - min(ys), min(xs), max(xs)
+        # una línea de lomo es angosta y larga (texto a lo largo del lomo)
+        if (d - c) * img.size[1] < 1.5 * (b - a) * img.size[0]:
+            continue
+        out.append({"texto": t, "a": a, "b": b, "c": c, "d": d, "conf": conf, "letras": letras, "sentido": sentido})
+    return out
+
+def _franja_libros(gris: np.ndarray, x0: int, x1: int, y_txt0: int, y_txt1: int):
+    """Alto de los libros: filas con muchos bordes verticales (separaciones entre lomos y letras).
+    Arriba (pared) y abajo (tabla del estante) hay pocos. Siempre incluye el texto leído."""
+    H = gris.shape[0]
+    bloque = gris[:, max(0, x0):max(x0 + 2, x1)].astype(np.int16)
+    perfil = np.abs(np.diff(bloque, axis=1)).mean(axis=1)
+    k = max(3, H // 60)
+    perfil = np.convolve(perfil, np.ones(k) / k, mode="same")
+    nivel = 0.45 * float(np.median(perfil[y_txt0:y_txt1 + 1])) if y_txt1 > y_txt0 else 0
+    top, bot = y_txt0, y_txt1
+    while top > 0 and perfil[top - 1] >= nivel:
+        top -= 1
+    while bot < H - 1 and perfil[bot + 1] >= nivel:
+        bot += 1
+    margen = int(0.01 * H)
+    return max(0, top - margen), min(H - 1, bot + margen)
+
+def _franja_aprox(img: Image.Image):
+    """Franja horizontal donde están los libros (antes del OCR, en una copia chica):
+    la zona continua con más bordes verticales. Recortar ahí ahorra RAM y tiempo."""
+    g = ImageOps.grayscale(img)
+    g.thumbnail((800, 800))
+    a = np.asarray(g).astype(np.int16)
+    H = a.shape[0]
+    perfil = np.abs(np.diff(a, axis=1)).mean(axis=1)
+    k = max(3, H // 50)
+    perfil = np.convolve(perfil, np.ones(k) / k, mode="same")
+    pico = int(np.argmax(perfil))
+    nivel = 0.5 * float(perfil[pico])
+    top, bot = pico, pico
+    while top > 0 and perfil[top - 1] >= nivel:
+        top -= 1
+    while bot < H - 1 and perfil[bot + 1] >= nivel:
+        bot += 1
+    margen = int(0.05 * H)
+    top, bot = max(0, top - margen), min(H, bot + margen)
+    if bot - top < 0.15 * H:
+        return 0.0, 1.0
+    return top / H, bot / H
+
+def leer_lomos(img: Image.Image):
+    f0, f1 = _franja_aprox(img)
+    W, H = img.size
+    zona = img.crop((0, int(f0 * H), W, int(f1 * H)))
+    zona.thumbnail((LADO_LOMOS, LADO_LOMOS))
+    lineas = _lineas_giradas(zona, "horario") + _lineas_giradas(zona, "antihorario")
+    if not lineas:
+        return []
+    for l in lineas:  # de la franja a la foto completa (el ancho es el mismo)
+        l["c"] = f0 + l["c"] * (f1 - f0)
+        l["d"] = f0 + l["d"] * (f1 - f0)
+    chica = img.copy()
+    chica.thumbnail((LADO_LOMOS, LADO_LOMOS))
+    # 1) agrupar por posición a lo ancho: líneas que se solapan son el mismo lomo
+    lineas.sort(key=lambda l: (l["a"] + l["b"]) / 2)
+    grupos = []
+    for l in lineas:
+        g = grupos[-1] if grupos else None
+        if g and l["a"] < g["b"] - 0.25 * (l["b"] - l["a"]):
+            g["lineas"].append(l); g["b"] = max(g["b"], l["b"]); g["a"] = min(g["a"], l["a"])
+        else:
+            grupos.append({"a": l["a"], "b": l["b"], "lineas": [l]})
+    # 2) en cada lomo, el sentido de lectura que dio más letras (el otro suele ser ruido)
+    lomos = []
+    for g in grupos:
+        por_sentido = {}
+        for l in g["lineas"]:
+            por_sentido.setdefault(l["sentido"], []).append(l)
+        mejor = max(por_sentido.values(), key=lambda ls: sum(x["letras"] * x["conf"] for x in ls))
+        mejor.sort(key=lambda x: (x["a"] + x["b"]) / 2 if x["sentido"] == "horario" else -(x["a"] + x["b"]) / 2)
+        texto = " ".join(x["texto"] for x in mejor)
+        conf = sum(x["conf"] for x in mejor) / len(mejor)
+        lomos.append({"texto": texto, "a": min(x["a"] for x in mejor), "b": max(x["b"] for x in mejor),
+                      "c": min(x["c"] for x in mejor), "d": max(x["d"] for x in mejor), "conf": conf})
+    # 3) bordes de cada lomo: a mitad del espacio entre un texto y el siguiente
+    for i, l in enumerate(lomos):
+        izq = (lomos[i - 1]["b"] + l["a"]) / 2 if i > 0 else None
+        der = (l["b"] + lomos[i + 1]["a"]) / 2 if i + 1 < len(lomos) else None
+        medio_izq = (l["a"] - izq) if izq is not None else None
+        medio_der = (der - l["b"]) if der is not None else None
+        borde = medio_izq if medio_izq is not None else medio_der if medio_der is not None else (l["b"] - l["a"])
+        l["x0"] = izq if izq is not None else max(0.0, l["a"] - (medio_der if medio_der is not None else borde))
+        l["x1"] = der if der is not None else min(1.0, l["b"] + (medio_izq if medio_izq is not None else borde))
+    # 4) alto de los libros (franja común a todo el estante)
+    gris = np.asarray(ImageOps.grayscale(chica))
+    H, W = gris.shape
+    y0, y1 = _franja_libros(gris, int(lomos[0]["x0"] * W), int(lomos[-1]["x1"] * W),
+                            int(min(l["c"] for l in lomos) * H), int(max(l["d"] for l in lomos) * H))
+    return [{
+        "texto": l["texto"],
+        "caja": {"x": round(l["x0"], 4), "y": round(y0 / H, 4), "w": round(l["x1"] - l["x0"], 4), "h": round((y1 - y0) / H, 4)},
+        "confianza": round(l["conf"], 2),
+    } for l in lomos]
+
+@app.post("/lomos")
+def lomos(foto: UploadFile = File(...)):
+    datos = foto.file.read(MAX_BYTES + 1)
+    if len(datos) > MAX_BYTES:
+        raise HTTPException(413, "Foto demasiado grande (máx. 15 MB)")
+    try:
+        img = cargar_imagen(datos)
+    except Exception:
+        raise HTTPException(400, "No pude abrir la imagen")
+    t0 = time.time()
+    with _turno:
+        out = leer_lomos(img)
+    return {"lomos": out[:60], "ms": round((time.time() - t0) * 1000)}
 
 @app.get("/salud")
 def salud():

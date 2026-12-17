@@ -165,18 +165,18 @@ const ISBN_ES = /^978(84|607|958|950|956|987|612|980|9942|9945|9962|9968|9972|99
  * El texto puede venir sin tildes ni espacios bien puestos (OCR): Open Library lo tolera.
  * Devuelve hasta 5: { titulo, autor, anio, isbn, portadaUrl } — el usuario elige.
  */
-async function buscarPorTexto(titulo, autor, { fetchImpl = fetch } = {}) {
+async function buscarPorTexto(titulo, autor, { fetchImpl = fetch, libre = false } = {}) {
   const t = txt(titulo, 160);
   if (!t) return [];
   const a = txt(autor, 80);
-  const clave = `texto:${sinTildes(t)}|${sinTildes(a)}`;
+  const clave = `texto:${libre ? 'libre:' : ''}${sinTildes(t)}|${sinTildes(a)}`;
   return enCache(clave, async () => {
     const pedir = async (params) => {
       const q = new URLSearchParams({ ...params, limit: '5', fields: 'title,subtitle,author_name,first_publish_year,isbn,cover_i' });
       const data = await pedirJson(`https://openlibrary.org/search.json?${q}`, fetchImpl);
       return Array.isArray(data?.docs) ? data.docs : [];
     };
-    let docs = await pedir(a ? { title: t, author: a } : { title: t });
+    let docs = libre ? [] : await pedir(a ? { title: t, author: a } : { title: t });
     if (!docs.length) docs = await pedir({ q: [t, a].filter(Boolean).join(' ') }); // título y autor mal separados
     return docs.slice(0, 5).map((d) => {
       const isbns = (Array.isArray(d.isbn) ? d.isbn : []).filter((i) => /^97[89]\d{10}$/.test(i));
@@ -192,4 +192,4 @@ async function buscarPorTexto(titulo, autor, { fetchImpl = fetch } = {}) {
   });
 }
 
-module.exports = { buscarIsbn, buscarIsbnGuardado, buscarPorTexto, aIsbn13, CACHE_MS, _cache: cache };
+module.exports = { buscarIsbn, buscarIsbnGuardado, buscarPorTexto, aIsbn13, sinTildes, CACHE_MS, _cache: cache };

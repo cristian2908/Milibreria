@@ -2,6 +2,7 @@
 // La misma instrucción se usa en el servidor (api/estanteria-routes.js).
 import { completarDesdeTexto } from './completar.js';
 import { extraerJson } from './json.js';
+import { isbnValido } from './completar.js';
 import { normalizeSpineBox } from './lomos.js';
 
 export const SCAN_PROMPT = `Eres el asistente de catalogación de una biblioteca personal.
@@ -76,6 +77,7 @@ export function parseShelf(text) {
     titulo: limpio(l?.titulo, 300),
     autor: limpio(l?.autor, 300),
     editorial: limpio(l?.editorial, 200),
+    isbn: isbnValido(l?.isbn) || null,
     caja: normalizeSpineBox(l?.caja),
     categorias: Array.isArray(l?.categorias) ? l.categorias.filter((c) => typeof c === 'string').slice(0, 3) : [],
     confianza: ['alta', 'media', 'baja'].includes(l?.confianza) ? l.confianza : 'media',

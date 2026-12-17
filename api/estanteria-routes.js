@@ -21,7 +21,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
-const { leerConLector, lectorDisponible, lectorUrl } = require('./lector');
+const { leerConLector, leerLomosConLector, lectorDisponible, lectorUrl } = require('./lector');
 
 const PORTADAS_DIR = process.env.PORTADAS_DIR || path.join(__dirname, 'portadas');
 const PORTADAS_URL = (process.env.PORTADAS_URL || '/portadas').replace(/\/$/, '');
@@ -433,9 +433,6 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
     const back = !lomos && req.body?.contraportada ? parseDataUrl(req.body.contraportada) : null;
     if (!front) return res.status(400).json({ error: lomos ? 'Falta la foto del estante' : 'Falta la foto de la portada' });
 
-    if (lomos && !lista.length) {
-      return res.status(503).json({ error: 'Leer lomos necesita un proveedor de IA (OpenRouter o Claude)', codigo: 'unavailable' });
-    }
 
     if (!lomos && conLector) {
       try {
@@ -446,6 +443,16 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
         console.error('analizar lector:', e.message);
       }
       if (!lista.length) return res.status(502).json({ error: 'No se pudieron leer las fotos', codigo: 'fallo' });
+    }
+
+    if (lomos && conLector) {
+      try {
+        const libros = await leerLomosConLector(front);
+        if (libros.length) return res.json({ libros, _proveedor: 'lector' });
+      } catch (e) {
+        console.error('analizar lomos lector:', e.message);
+      }
+      if (!lista.length) return res.status(502).json({ error: 'No se pudieron leer los lomos', codigo: 'fallo' });
     }
 
     if (lomos) {
@@ -493,7 +500,7 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
     const lector = lectorUrl() ? await lectorDisponible() : false;
     const lista = [...(lector ? ['lector'] : []), ...ia];
     res.json({
-      disponible: lista.length > 0, proveedores: lista, lomos: ia.length > 0,
+      disponible: lista.length > 0, proveedores: lista, lomos: lista.length > 0,
       modelos: ia[0] === 'openrouter' ? OPENROUTER_MODELS : ia.length ? [MODEL] : [],
     });
   });

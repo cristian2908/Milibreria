@@ -11,7 +11,7 @@ import { useI18n } from '../i18n.jsx';
  * recorta y se guardan su foto y sus colores (fondo y título) tal como se ven.
  * Se presenta una lista para revisar antes de agregar.
  */
-export default function ShelfScan({ tabs, onSave, onDone, onCancel, source, token, categories = [], existingTitles = [], canScan, PhotoTile }) {
+export default function ShelfScan({ tabs, onSave, onDone, onCancel, source, token, categories = [], existingTitles = [], canScan, provider, PhotoTile }) {
   const { t, lang } = useI18n();
   const [photo, setPhoto] = useState(null);       // { img, preview }
   const [scan, setScan] = useState({ state: 'idle', msg: '' });
@@ -92,7 +92,7 @@ export default function ShelfScan({ tabs, onSave, onDone, onCancel, source, toke
         title: x.titulo.trim(),
         author: (x.autor || '').trim(),
         publisher: (x.editorial || '').trim(),
-        pages: null, isbn: '', description: '', note: '',
+        pages: null, isbn: x.isbn || '', description: '', note: '',
         format: 'fisico', readStatus: 'pendiente',
         categories: cats,
         cover: '', backCover: '', aspect: null,
@@ -136,10 +136,10 @@ export default function ShelfScan({ tabs, onSave, onDone, onCancel, source, toke
             {reading ? <span className="spinner" aria-hidden="true" /> : (
               <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3v14M8 3v14M12.5 3.5l3.5 13" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
             )}
-            {t(reading ? 'shelf.readingBtn' : scan.state === 'done' ? 'sheet.readAgain' : 'shelf.read')}
+            {t(reading ? 'shelf.readingBtn' : scan.state === 'done' ? (provider === 'lector' ? 'sheet.readLocalAgain' : 'sheet.readAgain') : provider === 'lector' ? 'shelf.readLocal' : 'shelf.read')}
           </button>
           <p className={`scan-msg is-${scan.state}`} aria-live="polite">
-            {t(canScan === false ? 'shelf.needsAi' : scan.msg || (!photo ? 'shelf.first' : 'shelf.ready'), { n: items.length })}
+            {t(canScan === false ? 'shelf.needsAi' : scan.msg || (!photo ? 'shelf.first' : provider === 'lector' ? 'shelf.readyLocal' : 'shelf.ready'), { n: items.length })}
           </p>
         </div>
 

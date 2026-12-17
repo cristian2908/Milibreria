@@ -14,7 +14,7 @@ function simulado({ lector = [], ol = {} } = {}) {
   let i = 0;
   const f = async (url, opts) => {
     pedidas.push(String(url));
-    if (String(url).startsWith('http://lector:8088/leer')) {
+    if (/^http:\/\/lector:8088\/(leer|lomos)$/.test(String(url))) {
       assert.ok(opts.body instanceof FormData, 'la foto va como multipart');
       return json(200, lector[i++] || { metodo: 'texto', isbn: null, leido: { titulo: null, autor: null, lineas: [] } });
     }
@@ -100,4 +100,37 @@ test('sin LECTOR_URL no se llama a nada', async () => {
   const f = simulado();
   assert.equal(await leerConLector({ front: JPEG }, { env: {}, fetchImpl: f }), null);
   assert.equal(f.pedidas.length, 0);
+});
+
+test('lomos: un libro por lomo; el título del catálogo solo si está escrito en el lomo', async () => {
+  const { leerLomosConLector } = require('../lector');
+  const caja = (x) => ({ x, y: 0.27, w: 0.08, h: 0.46 });
+  const f = simulado({
+    lector: [{ lomos: [
+      { texto: 'CARL SAGAN LOS DRAGONES DELEDEN', caja: caja(0.05), confianza: 0.9 },
+      { texto: 'STEPHEN HAWKING HISTORIADEL TIEMPO', caja: caja(0.77), confianza: 0.9 },
+      { texto: 'JOHND.BARROW ELLIBRODELANADA', caja: caja(0.25), confianza: 0.9 },
+    ] }],
+    ol: {
+      'search.json': (url) => {
+        const q = decodeURIComponent(url).replace(/\+/g, ' ');
+        if (q.includes('SAGAN')) return json(200, { docs: [{ title: 'The Dragons of Eden', author_name: ['Carl Sagan'], isbn: ['9780345346292'] }] });
+        if (q.includes('HAWKING')) return json(200, { docs: [{ title: 'Historia del tiempo', subtitle: 'del big bang a los agujeros negros', author_name: ['Stephen Hawking'], isbn: ['9780553380163', '9788484328629'] }] });
+        return json(200, { docs: [] });
+      },
+    },
+  });
+  const libros = await leerLomosConLector(JPEG, { env: ENV, fetchImpl: f });
+  assert.equal(libros.length, 3);
+  // el catálogo en inglés no reemplaza el título en español: solo aporta el autor
+  assert.deepEqual([libros[0].titulo, libros[0].autor, libros[0].confianza], ['Los dragones deleden', 'Carl Sagan', 'media']);
+  // título y autor del catálogo, con tildes y espacios, y la edición en español
+  assert.deepEqual([libros[1].titulo, libros[1].autor, libros[1].isbn, libros[1].confianza], ['Historia del tiempo', 'Stephen Hawking', '9788484328629', 'alta']);
+  // sin coincidencias: el texto leído, para revisar
+  assert.deepEqual([libros[2].titulo, libros[2].autor, libros[2].confianza], ['Johnd.barrow ellibrodelanada', null, 'baja']);
+  assert.deepEqual(libros[2].caja, caja(0.25));
+  assert.ok(f.pedidas[0].endsWith('/lomos'));
+  // búsqueda libre directa (sin el intento por título y autor separados)
+  assert.equal(f.pedidas.filter((u) => u.includes('search.json')).length, 3);
+  assert.ok(f.pedidas.filter((u) => u.includes('search.json')).every((u) => u.includes('q=')));
 });
