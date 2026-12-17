@@ -6,10 +6,15 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
  * señala el botón activo. Un solo panel a la vez. Se cierra con Esc, tocando
  * fuera o tocando otra vez el mismo botón.
  *
+ * Cada botón lleva su nombre visible bajo el icono. La barra se esconde al bajar por la
+ * página (para no tapar libros) y vuelve al subir, al llegar al final o al recibir el foco.
+ *
  * items: [{ key, label, icon, badge?, dot?, onClick?, panel?: (close) => node, title? }]
+ * onLabel: lo que se agrega al nombre cuando el botón tiene el punto («en uso»)
  */
-export default function FloatBar({ items, ariaLabel, closeLabel }) {
+export default function FloatBar({ items, ariaLabel, closeLabel, onLabel }) {
   const [openKey, setOpenKey] = useState(null);
+  const [oculta, setOculta] = useState(false);
   const btns = useRef({});
   const panel = useRef(null);
   const bar = useRef(null);
@@ -22,6 +27,24 @@ export default function FloatBar({ items, ariaLabel, closeLabel }) {
       if (focusBack && k) btns.current[k]?.focus({ preventScroll: true });
       return null;
     });
+  }, []);
+
+  // Esconder al bajar, mostrar al subir o al final de la página
+  useEffect(() => {
+    let ultimo = Math.max(0, window.scrollY);
+    let raf = 0;
+    const revisar = () => {
+      raf = 0;
+      const y = Math.max(0, window.scrollY);
+      const alFinal = window.innerHeight + y >= document.documentElement.scrollHeight - 80;
+      if (alFinal || y < 120) { setOculta(false); ultimo = y; return; }
+      if (Math.abs(y - ultimo) < 12) return;
+      setOculta(y > ultimo);
+      ultimo = y;
+    };
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(revisar); };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => { window.removeEventListener('scroll', onScroll); cancelAnimationFrame(raf); };
   }, []);
 
   // Si el panel abierto deja de existir (p. ej. al vaciar la estantería), cerrarlo.
@@ -88,8 +111,8 @@ export default function FloatBar({ items, ariaLabel, closeLabel }) {
         </div>
       ) : null}
 
-      <div className="fl-bar-wrap">
-        <nav ref={bar} className="fl-bar" aria-label={ariaLabel}>
+      <div className={`fl-bar-wrap${oculta && !current ? ' is-hidden' : ''}`}>
+        <nav ref={bar} className="fl-bar" aria-label={ariaLabel} onFocus={() => setOculta(false)}>
           {items.map((it) => {
             const isOpen = it.key === openKey;
             return (
@@ -98,8 +121,8 @@ export default function FloatBar({ items, ariaLabel, closeLabel }) {
                 ref={(el) => { btns.current[it.key] = el; }}
                 type="button"
                 className={`fl-btn ${isOpen ? 'open' : ''} ${it.accent ? 'accent' : ''}`}
-                aria-label={it.label}
-                title={it.title || it.label}
+                aria-label={[it.label, it.badge ? String(it.badge) : '', it.dot && onLabel ? onLabel : ''].filter(Boolean).join(', ')}
+                title={it.title || undefined}
                 {...(it.panel ? { 'aria-expanded': isOpen, 'aria-haspopup': 'dialog', 'aria-controls': isOpen ? `${baseId}-${it.key}` : undefined } : {})}
                 onClick={() => {
                   if (it.panel) setOpenKey((k) => (k === it.key ? null : it.key));
@@ -107,7 +130,8 @@ export default function FloatBar({ items, ariaLabel, closeLabel }) {
                 }}
               >
                 {it.icon}
-                {it.badge ? <i className="fl-badge">{it.badge}</i> : it.dot ? <i className="fl-dot" aria-hidden="true" /> : null}
+                <span className="fl-btn-label">{it.label}</span>
+                {it.badge ? <i className="fl-badge" aria-hidden="true">{it.badge}</i> : it.dot ? <i className="fl-dot" aria-hidden="true" /> : null}
               </button>
             );
           })}
@@ -166,11 +190,13 @@ export function FloatChips({ label, options, value, onChange }) {
 }
 
 export function FloatSection({ title, children, role, ariaLabel }) {
+  // <section> no admite roles como radiogroup: con rol va en un <div>
+  const Caja = role ? 'div' : 'section';
   return (
-    <section className="fl-section" role={role} aria-label={ariaLabel}>
+    <Caja className="fl-section" role={role} aria-label={ariaLabel}>
       {title ? <h3>{title}</h3> : null}
       {children}
-    </section>
+    </Caja>
   );
 }
 

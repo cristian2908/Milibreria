@@ -18,13 +18,15 @@ export default function Hoja({ titulo, onClose, children, pie, onSubmit, classNa
     return () => { document.removeEventListener('keydown', tecla); previo?.focus?.(); };
   }, []);
 
+  // <form> no admite role="dialog": el diálogo es un <div>; si hay formulario, va adentro
   const Contenedor = onSubmit ? 'form' : 'div';
   return (
     <div className="sheet-backdrop" onClick={onClose}>
-      <Contenedor
+      <div
         ref={caja} className={`sheet ${className}`} role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} tabIndex={-1}
-        onClick={(e) => e.stopPropagation()} onSubmit={onSubmit} noValidate={onSubmit ? true : undefined}
+        onClick={(e) => e.stopPropagation()}
       >
+      <Contenedor className="sheet-form" onSubmit={onSubmit} noValidate={onSubmit ? true : undefined}>
         <header className="sheet-head">
           <h2 id={`${id}-t`}>{titulo}</h2>
           <button type="button" className="icon-btn" aria-label={t('sheet.close')} onClick={onClose}>
@@ -34,6 +36,7 @@ export default function Hoja({ titulo, onClose, children, pie, onSubmit, classNa
         <div className="sheet-body"><div className="form">{children}</div></div>
         {pie ? <footer className="sheet-foot">{pie}</footer> : null}
       </Contenedor>
+      </div>
     </div>
   );
 }

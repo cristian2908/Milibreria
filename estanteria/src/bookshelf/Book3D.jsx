@@ -118,7 +118,16 @@ function Book3D({ book, info, slot, coverWidth, target, dx, lift, pullZ, frontZ,
   const label =
     phase === 'rest'
       ? t('book.pull', { title: book.title, author: book.author, format: t(`format.${format}`), status: t(`status.${status}`) })
-    : t(target === 'back' ? 'book.return' : target === 'inside' ? 'book.seeBack' : 'book.open');
+    : t(target === 'back' ? 'book.return' : target === 'inside' ? 'book.seeBack' : 'book.open', { title: book.title });
+
+  // Lo que muestra la cara abierta, para lectores de pantalla: el contenido de un botón no se
+  // lee, así que las caras van con aria-hidden y aquí se anuncia el texto de la que se ve.
+  const notasTexto = notes.map((n) => (n.page ? `p. ${n.page}: ${n.text}` : n.text)).join('. ');
+  const anuncio = phase === 'inside'
+    ? `${t('book.summary')}: ${summary || t('book.noSummary')} ${t('book.notes')}: ${notasTexto || t('book.noNotes')}`
+    : phase === 'back'
+      ? `${t('book.backText')}: ${book.description || book.note || t('book.noSummary')}`
+      : '';
 
   return (
     <div
@@ -140,6 +149,7 @@ function Book3D({ book, info, slot, coverWidth, target, dx, lift, pullZ, frontZ,
         {/* Portada con bisagra en el lomo: exterior + cara interna (resumen) */}
         <span
           className="bs-hinge-group"
+          aria-hidden="true"
           style={{
             width: W, height: H,
             transform: `translateZ(${T / 2}px) rotateY(${coverOpen ? -179.5 : 0}deg)`,
@@ -176,6 +186,7 @@ function Book3D({ book, info, slot, coverWidth, target, dx, lift, pullZ, frontZ,
         {/* Primera página: notas */}
         <span
           className="bs-face bs-inner bs-inner-right"
+          aria-hidden="true"
           style={{ width: W - 5, height: H - 6, top: 3, left: 1, transform: `translateZ(${T / 2 - 1.5}px)` }}
         >
           <span className="bs-inner-kicker">{t('book.notes')}{notes.length ? ` · ${notes.length}` : ''}</span>
@@ -197,6 +208,7 @@ function Book3D({ book, info, slot, coverWidth, target, dx, lift, pullZ, frontZ,
         {/* Contraportada */}
         <span
           className="bs-face bs-back"
+          aria-hidden="true"
           style={{
             width: W, height: H,
             color: book.backCover ? '#fbf7ef' : ink,
@@ -233,7 +245,7 @@ function Book3D({ book, info, slot, coverWidth, target, dx, lift, pullZ, frontZ,
         >
           {book.spine ? null : (
             <span className="bs-spine-text" style={{ fontSize: titleSize, lineHeight: `${T}px` }}>
-              <span className="bs-spine-title">{book.title}</span>
+              <span className="bs-spine-title">{book.title}</span>{' '}
               <span className="bs-spine-author" style={{ fontSize: titleSize * 0.82 }}>{book.author}</span>
             </span>
           )}
@@ -252,6 +264,7 @@ function Book3D({ book, info, slot, coverWidth, target, dx, lift, pullZ, frontZ,
           style={{ width: W - 4, height: T - 2, left: 2, top: (H - T) / 2 + 1, transform: `rotateX(90deg) translateZ(${H / 2 - 3}px)` }}
         />
       </div>
+      <span className="sr-only" aria-live="polite">{anuncio}</span>
     </div>
   );
 }

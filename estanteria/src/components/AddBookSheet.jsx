@@ -287,7 +287,8 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
-      <form className="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
+      <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" onClick={(e) => e.stopPropagation()}>
+      <form className="sheet-form" onSubmit={submit}>
         <header className="sheet-head">
           <h2 id="sheet-title">{t('sheet.title')}</h2>
           <button type="button" className="icon-btn" aria-label={t('sheet.close')} onClick={onClose}>
@@ -447,6 +448,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
         </footer>
         </>)}
       </form>
+      </div>
     </div>
   );
 }

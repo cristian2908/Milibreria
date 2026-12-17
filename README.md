@@ -102,7 +102,9 @@ SEGURIDAD.md                guía para Claude Code en el servidor: revisar los 2
 
 ## Menú flotante
 
-Una barra oscura en forma de píldora flota abajo al centro, con cinco botones:
+Una barra oscura en forma de píldora flota abajo al centro, con cinco botones, cada uno con su
+nombre visible bajo el icono. Al bajar por la página se esconde para no tapar los libros y vuelve
+al subir, al llegar al final o al llegar a ella con el teclado:
 
 | Icono | Qué hace |
 |---|---|

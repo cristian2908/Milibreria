@@ -159,5 +159,5 @@ export default function FloatControls({
     ),
   });
 
-  return <FloatBar items={items} ariaLabel={t('float.aria')} closeLabel={t('float.close')} />;
+  return <FloatBar items={items} ariaLabel={t('float.aria')} closeLabel={t('float.close')} onLabel={t('float.on')} />;
 }
