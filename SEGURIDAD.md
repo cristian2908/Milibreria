@@ -218,6 +218,7 @@ tiene pruebas en `api/test/api.test.js` («cuentas: registro con aprobación…�
 - Escribir una política corta de tratamiento de datos (quién responde, para qué se usan, cómo
   pedir corrección o borrado) antes de dar cuentas a personas fuera de la familia.
 - Guardar las exportaciones (CSV/JSON) en un lugar seguro: traen nombres y correos.
+- Activar las copias de seguridad diarias (`COPIAS.md`) y tener una copia fuera del servidor.
 
 ## Informe final
 

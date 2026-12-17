@@ -57,6 +57,13 @@ componentes React reutilizables (ver `NOTICE.md`).
 La revisión de seguridad está en `SEGURIDAD.md` («Cuentas, maestro y actividad») y el
 despliegue en `MIGRAR.md` (parte D).
 
+## Copias de seguridad
+
+`scripts/copia-base.sh` saca cada día la base (con `pg_dump` dentro del contenedor, sin escribir
+contraseñas) y las fotos, revisa que la copia esté completa y guarda 14 diarias, 8 semanales y
+6 mensuales. `scripts/probar-copia.sh` la restaura en una base aparte para comprobar que sirve.
+Cómo activarlas en el servidor: `COPIAS.md` («Sigue COPIAS.md» en Claude Code).
+
 ## Qué hay
 
 ```
