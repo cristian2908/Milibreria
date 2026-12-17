@@ -394,7 +394,8 @@ function limpiarLibro(b, { parcial = false } = {}) {
   return v;
 }
 
-module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, puedeEditar = (req) => req.user?.rol !== 'lector' } = {}) {
+module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, puedeEditar = (req) => req.user?.rol !== 'lector', actividad } = {}) {
+  const registrar = actividad?.registrar || (() => Promise.resolve());
   if (!auth) throw new Error('estanteria-routes: falta el middleware auth');
   // El cuerpo se lee DESPUÉS de verificar el token: nadie sin sesión puede mandar 12 MB.
   const big = express.json({ limit: '12mb' });
@@ -438,7 +439,10 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
       try {
         const r = await leerConLector({ front, back });
         // con ISBN o con libros del catálogo para elegir, basta; si solo hay texto suelto, la IA (si hay) lo intenta
-        if (r && (r.isbn || r.candidatos?.length || !lista.length)) return res.json({ ...r, _proveedor: 'lector' });
+        if (r && (r.isbn || r.candidatos?.length || !lista.length)) {
+          registrar(req, 'lectura_fotos', { detalle: { proveedor: 'lector', metodo: r._metodo || null, isbn: !!r.isbn } });
+          return res.json({ ...r, _proveedor: 'lector' });
+        }
       } catch (e) {
         console.error('analizar lector:', e.message);
       }
@@ -448,7 +452,10 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
     if (lomos && conLector) {
       try {
         const libros = await leerLomosConLector(front);
-        if (libros.length) return res.json({ libros, _proveedor: 'lector' });
+        if (libros.length) {
+          registrar(req, 'lectura_lomos', { detalle: { proveedor: 'lector', lomos: libros.length } });
+          return res.json({ libros, _proveedor: 'lector' });
+        }
       } catch (e) {
         console.error('analizar lomos lector:', e.message);
       }
@@ -461,7 +468,9 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
       for (const leer of lista) {
         try {
           const { datos, proveedor, modelo } = await leer(prompt, [front], { maxTokens: 4000 });
-          return res.json({ libros: limpiarLomos(datos), _proveedor: proveedor, _modelo: modelo });
+          const libros = limpiarLomos(datos);
+          registrar(req, 'lectura_lomos', { detalle: { proveedor, lomos: libros.length } });
+          return res.json({ libros, _proveedor: proveedor, _modelo: modelo });
         } catch (e) { ultimo = e; console.error('analizar lomos:', e.message); }
       }
       const limitado = ultimo?.codigo === 'rate_limited';
@@ -480,6 +489,7 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
     for (const leer of lista) {
       try {
         const { datos, proveedor, modelo } = await leer(prompt, imgs);
+        registrar(req, 'lectura_fotos', { detalle: { proveedor } });
         return res.json({ ...completarDesdeTexto(datos), _proveedor: proveedor, _modelo: modelo });
       } catch (e) {
         ultimo = e;
@@ -523,6 +533,7 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
         vals
       );
       const { usuario_id, ...libro } = rows[0]; // la estantería no necesita saber de quién es
+      registrar(req, 'libro_creado', { objeto: 'libro', objetoId: libro.id, detalle: { titulo: libro.titulo, via_foto: !!libro.via_foto } });
       res.status(201).json(libro);
     } catch (e) {
       console.error('crear libro:', e.message);

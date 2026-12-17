@@ -41,6 +41,22 @@ estante, gira hacia ti, muestra portada y contraportada y vuelve a su sitio.
 Fase 1 = animación y calidad visual. Sin Ruby ni código del repo de referencia:
 componentes React reutilizables (ver `NOTICE.md`).
 
+## Cuentas, maestro y actividad (admin)
+
+- **Pedir cuenta:** si el admin abre el registro (Usuarios → «Recibir solicitudes de cuenta»),
+  la pantalla de entrada muestra «Crear una cuenta». La persona confirma su correo con un código
+  y su cuenta espera la aprobación del admin. Se entra con el usuario o con el correo.
+- **¿Olvidaste tu contraseña?:** código de 6 números al correo (necesita SMTP, ver `.env.example`).
+- **Usuarios:** aprobar o rechazar solicitudes, rol, correo, bloquear y desbloquear, contraseña
+  temporal, último ingreso y cuántos libros tiene cada quien.
+- **Maestro de libros:** todos los libros de la base del servidor, con búsqueda, filtros,
+  edición, cambio de dueño y borrado. Exporta a CSV (Excel en español) o a una copia JSON.
+- **Actividad y uso:** cifras de uso, gráfico de 30 días y el registro de actividad con filtros
+  y exportación a CSV.
+
+La revisión de seguridad está en `SEGURIDAD.md` («Cuentas, maestro y actividad») y el
+despliegue en `MIGRAR.md` (parte D).
+
 ## Qué hay
 
 ```

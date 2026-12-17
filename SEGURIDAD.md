@@ -189,6 +189,36 @@ correcto se guarde con `bcrypt.hash(password, 12)`, o que Jurado las restablezca
 - **20:** `npm audit` de la estantería en 0 (Vite pasó a 6.4.6).
 - **2:** el historial del repositorio de GitHub se revisó: sin claves ni `.env`.
 
+## Cuentas, maestro y actividad (revisión del código, ya en el repositorio)
+
+Revisado contra los puntos de OWASP para cuentas y sesiones y la Ley 1581 de 2012. Cada fila
+tiene pruebas en `api/test/api.test.js` («cuentas: registro con aprobación…»).
+
+| Riesgo | Cómo queda cubierto |
+|---|---|
+| Contraseñas robadas de la base | bcrypt costo 12; nunca salen en respuestas, exportaciones ni en el registro de actividad. |
+| Contraseñas fáciles | mínimo 10 caracteres, lista de contraseñas comunes, no puede contener el usuario ni el correo. |
+| Cuentas falsas o automáticas | el registro viene **cerrado**; abierto, cada cuenta queda «pendiente» hasta que el admin la aprueba; campo trampa para robots; 5 solicitudes por hora por IP; máximo 30 pendientes. |
+| Averiguar qué correos o cuentas existen | registro, reenvío y «olvidé mi contraseña» responden igual exista o no el correo; si el correo ya tiene cuenta, al dueño le llega un aviso. |
+| Adivinar el código del correo | 6 números al azar (`crypto.randomInt`), se guarda solo su huella HMAC, vence en 15 minutos, 5 intentos, comparación en tiempo constante, 1 código por minuto y 5 por hora. |
+| Sesión que sigue viva tras un cambio | cambiar o restablecer la contraseña, el cambio de clave por el admin o un bloqueo cierran las sesiones anteriores (`sesiones_desde`). Una cuenta bloqueada o pendiente no pasa con un token viejo. |
+| Quedarse sin admin | no se puede bloquear, bajar de rol ni borrar al último admin activo, ni bloquearse a sí mismo. |
+| Ver o cambiar libros ajenos | solo el admin entra al maestro; el rol se lee de la base en cada pedido. Las búsquedas van con parámetros y los comodines escapados. |
+| Fórmulas peligrosas al abrir el CSV en Excel | toda celda que empiece por `=`, `+`, `-`, `@` sale con un apóstrofo delante. |
+| Exportaciones masivas | solo admin, 20 por hora, y cada una queda en el registro. El JSON no trae hashes. |
+| Correo enviado sin cifrar | `requireTLS` en el puerto 587 (o TLS directo en 465). La clave SMTP solo vive en `.env`. Los correos son texto plano, sin enlaces. |
+| Registro de actividad que guarde de más | solo acción, usuario, objeto, IP y navegador; el detalle solo acepta valores simples y cortos (lo arma el servidor, nunca el navegador); nunca contraseñas ni códigos. Se borra solo a los `ACTIVIDAD_DIAS` (365). |
+| Datos personales (Ley 1581) | casilla de autorización obligatoria con su finalidad; se guarda la fecha en que se aceptó; el admin puede corregir o borrar los datos de cualquier persona. |
+
+**Queda en manos de Jurado:**
+- **HTTPS (punto 19) antes de abrir el registro.** Sin él, contraseñas y códigos viajan sin
+  cifrar. La app lo avisa en Usuarios.
+- La clave SMTP: la escribe Jurado con `read -rs` (MIGRAR.md, parte D), nunca en un chat.
+- Poner el repositorio de GitHub en **privado**.
+- Escribir una política corta de tratamiento de datos (quién responde, para qué se usan, cómo
+  pedir corrección o borrado) antes de dar cuentas a personas fuera de la familia.
+- Guardar las exportaciones (CSV/JSON) en un lugar seguro: traen nombres y correos.
+
 ## Informe final
 
 En pocas líneas: la tabla de la parte A con el estado final, qué se cambió (archivo y

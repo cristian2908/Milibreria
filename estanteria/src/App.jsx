@@ -15,6 +15,8 @@ import { useAuth } from './auth/AuthGate.jsx';
 import { getToken } from './auth/session.js';
 import PasswordSheet from './auth/PasswordSheet.jsx';
 import UsersSheet from './auth/UsersSheet.jsx';
+import MaestroSheet from './auth/MaestroSheet.jsx';
+import ActividadSheet from './auth/ActividadSheet.jsx';
 
 const SOURCE = import.meta.env.VITE_SOURCE || 'demo'; // 'demo' | 'api'
 
@@ -34,7 +36,7 @@ function demoBooks() {
 export default function App() {
   const { t, cat } = useI18n();
   const auth = useAuth(); // null fuera del modo API
-  const [cuenta, setCuenta] = useState(null); // 'clave' | 'usuarios'
+  const [cuenta, setCuenta] = useState(null); // 'clave' | 'usuarios' | 'maestro' | 'actividad'
   const [rawBooks, setBooks] = useState(null);
   const [mode, setMode] = useState(SOURCE === 'api' ? 'api' : 'connecting'); // connecting | cloud | api | local
   const cloudRef = useRef(null);
@@ -370,12 +372,17 @@ export default function App() {
             nombre: auth.usuario.nombre, rol: auth.usuario.rol,
             onPassword: () => setCuenta('clave'),
             onUsers: auth.usuario.rol === 'admin' ? () => setCuenta('usuarios') : null,
+            onMaster: auth.usuario.rol === 'admin' ? () => setCuenta('maestro') : null,
+            onActivity: auth.usuario.rol === 'admin' ? () => setCuenta('actividad') : null,
             onLogout: auth.salir,
           } : null}
         />
       ) : null}
       {cuenta === 'clave' ? <PasswordSheet onClose={() => setCuenta(null)} /> : null}
       {cuenta === 'usuarios' && auth ? <UsersSheet yo={auth.usuario} onClose={() => setCuenta(null)} /> : null}
+      {/* el maestro puede cambiar libros del propio admin: al cerrarlo se recarga su estantería */}
+      {cuenta === 'maestro' && auth ? <MaestroSheet onClose={() => { setCuenta(null); cargarApi(); }} /> : null}
+      {cuenta === 'actividad' && auth ? <ActividadSheet onClose={() => setCuenta(null)} /> : null}
     </main>
   );
 }

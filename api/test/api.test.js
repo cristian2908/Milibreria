@@ -35,16 +35,21 @@ async function baseTemporal() {
   const pool = new Pool({ connectionString: url.toString() });
   return {
     pool,
-    async borrar() { await pool.end(); await admin.query(`DROP DATABASE ${nombre} WITH (FORCE)`); await admin.end(); },
+    async borrar() {
+      // el registro de actividad escribe sin esperar: se le da un momento antes de cerrar
+      await new Promise((r) => setTimeout(r, 300));
+      pool.on('error', () => {});
+      await pool.end(); await admin.query(`DROP DATABASE ${nombre} WITH (FORCE)`); await admin.end();
+    },
   };
 }
 
-async function servidor(pool, envExtra = {}) {
+async function servidor(pool, envExtra = {}, { correo, envApp = {} } = {}) {
   const cfg = leerConfig({ JWT_SECRET: SECRETO, FRONTEND_DIR: FRONT, PORTADAS_DIR: process.env.PORTADAS_DIR, ...envExtra });
   cfg.frontendDir = FRONT;
   await crearTablasBase(pool, cfg);
   await migrar(pool);
-  const app = crearApp({ pool, cfg, env: {} });
+  const app = crearApp({ pool, cfg, env: envApp, ...(correo ? { correo } : {}) });
   const s = await new Promise((r) => { const x = app.listen(0, '127.0.0.1', () => r(x)); });
   const base = `http://127.0.0.1:${s.address().port}`;
   const api = async (metodo, ruta, { token, body, raw } = {}) => {
@@ -63,6 +68,8 @@ async function servidor(pool, envExtra = {}) {
 }
 
 const opciones = { skip: !ADMIN_URL && 'falta TEST_PG_ADMIN_URL' };
+
+const CLAVES = { ana: 'girasol-azul-17', beto: 'montana-roja-23', lucia: 'rio-verde-claro-31' };
 
 test('instalación nueva: login, roles, libros propios y usuarios', opciones, async (t) => {
   const db = await baseTemporal();
@@ -95,7 +102,8 @@ test('instalación nueva: login, roles, libros propios y usuarios', opciones, as
     assert.ok(!('hash' in ok.json.usuario));
     admin = ok.json.token;
     const yo = await api('GET', '/api/yo', { token: admin });
-    assert.deepEqual(Object.keys(yo.json.usuario).sort(), ['id', 'nombre', 'rol', 'usuario']);
+    assert.deepEqual(Object.keys(yo.json.usuario).sort(), ['correo', 'correoVerificado', 'creadoEn', 'estado', 'id', 'nombre', 'rol', 'ultimoAcceso', 'usuario']);
+    assert.equal(yo.json.usuario.estado, 'activo'); // cuenta antigua (sin fila en «cuentas»): activa
   });
 
   await t.test('tokens raros, vencidos o sin firma correcta: 401', async () => {
@@ -113,10 +121,12 @@ test('instalación nueva: login, roles, libros propios y usuarios', opciones, as
     assert.equal((await api('POST', '/api/usuarios', { token: admin, body: { usuario: 'ana', rol: 'editor', contrasena: 'corta' } })).status, 400);
     assert.equal((await api('POST', '/api/usuarios', { token: admin, body: { usuario: 'a b', rol: 'editor', contrasena: 'suficiente-123' } })).status, 400);
     assert.equal((await api('POST', '/api/usuarios', { token: admin, body: { usuario: 'ana', rol: 'jefe', contrasena: 'suficiente-123' } })).status, 400);
+    // la contraseña no puede contener el usuario
+    assert.equal((await api('POST', '/api/usuarios', { token: admin, body: { usuario: 'ana', rol: 'editor', contrasena: 'clave-ana-1234' } })).status, 400);
     for (const [usuario, rol] of [['ana', 'editor'], ['beto', 'editor'], ['lucia', 'lector']]) {
-      const r = await api('POST', '/api/usuarios', { token: admin, body: { usuario, nombre: usuario.toUpperCase(), rol, contrasena: `clave-${usuario}-123` } });
+      const r = await api('POST', '/api/usuarios', { token: admin, body: { usuario, nombre: usuario.toUpperCase(), rol, contrasena: CLAVES[usuario] } });
       assert.equal(r.status, 201, usuario);
-      tokens[usuario] = (await api('POST', '/api/login', { body: { usuario, contrasena: `clave-${usuario}-123` } })).json.token;
+      tokens[usuario] = (await api('POST', '/api/login', { body: { usuario, contrasena: CLAVES[usuario] } })).json.token;
     }
     assert.equal((await api('POST', '/api/usuarios', { token: admin, body: { usuario: 'ANA', rol: 'editor', contrasena: 'suficiente-123' } })).status, 409);
     const lista = await api('GET', '/api/usuarios', { token: admin });
@@ -195,11 +205,17 @@ test('instalación nueva: login, roles, libros propios y usuarios', opciones, as
   });
 
   await t.test('cambiar la propia contraseña', async () => {
-    assert.equal((await api('POST', '/api/yo/contrasena', { token: tokens.lucia, body: { actual: 'mal-mal-mal-1', nueva: 'nueva-clave-lucia' } })).status, 400);
-    assert.equal((await api('POST', '/api/yo/contrasena', { token: tokens.lucia, body: { actual: 'clave-lucia-123', nueva: 'corta' } })).status, 400);
-    assert.equal((await api('POST', '/api/yo/contrasena', { token: tokens.lucia, body: { actual: 'clave-lucia-123', nueva: 'nueva-clave-lucia' } })).status, 200);
-    assert.equal((await api('POST', '/api/login', { body: { usuario: 'lucia', contrasena: 'clave-lucia-123' } })).status, 401);
-    assert.equal((await api('POST', '/api/login', { body: { usuario: 'lucia', contrasena: 'nueva-clave-lucia' } })).status, 200);
+    assert.equal((await api('POST', '/api/yo/contrasena', { token: tokens.lucia, body: { actual: 'mal-mal-mal-1', nueva: 'otro-camino-largo-8' } })).status, 400);
+    assert.equal((await api('POST', '/api/yo/contrasena', { token: tokens.lucia, body: { actual: CLAVES.lucia, nueva: 'corta' } })).status, 400);
+    assert.equal((await api('POST', '/api/yo/contrasena', { token: tokens.lucia, body: { actual: CLAVES.lucia, nueva: 'password123' } })).status, 400); // común
+    const cambio = await api('POST', '/api/yo/contrasena', { token: tokens.lucia, body: { actual: CLAVES.lucia, nueva: 'otro-camino-largo-8' } });
+    assert.equal(cambio.status, 200);
+    assert.equal((await api('POST', '/api/login', { body: { usuario: 'lucia', contrasena: CLAVES.lucia } })).status, 401);
+    assert.equal((await api('POST', '/api/login', { body: { usuario: 'lucia', contrasena: 'otro-camino-largo-8' } })).status, 200);
+    // la sesión de antes del cambio se cierra; la que devolvió el cambio sigue
+    await new Promise((r) => setTimeout(r, 1100));
+    assert.equal((await api('GET', '/api/yo', { token: tokens.lucia })).status, 401);
+    assert.equal((await api('GET', '/api/yo', { token: cambio.json.token })).status, 200);
   });
 
   await t.test('frontend, fotos y errores', async () => {
@@ -256,7 +272,8 @@ test('servidor existente: tabla de usuarios propia, roles con otro nombre y hash
   assert.equal((await db.pool.query("SELECT to_regclass('public.usuarios') AS t")).rows[0].t, null); // no creó otra tabla
   const r = await api('POST', '/api/login', { body: { usuario: 'Jurado@Correo.co', contrasena: 'clave-de-siempre' } });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.json.usuario, { id: 1, usuario: 'jurado@correo.co', nombre: 'Jurado', rol: 'admin' });
+  const { id, usuario, nombre, rol, estado } = r.json.usuario;
+  assert.deepEqual({ id, usuario, nombre, rol, estado }, { id: 1, usuario: 'jurado@correo.co', nombre: 'Jurado', rol: 'admin', estado: 'activo' });
   await new Promise((s) => setTimeout(s, 300));
   const { rows } = await db.pool.query('SELECT password_hash FROM users WHERE id = 1');
   assert.equal(bcrypt.getRounds(rows[0].password_hash), 12); // se rehízo con costo 12
@@ -300,4 +317,233 @@ test('lectura con IA: JSON cortado y lomos del estante', () => {
 test('configuración: secreto corto o nombres raros no arrancan', () => {
   assert.throws(() => leerConfig({ JWT_SECRET: 'corto' }), /JWT_SECRET/);
   assert.throws(() => leerConfig({ JWT_SECRET: SECRETO, USUARIOS_TABLA: 'users; DROP TABLE libros' }), /USUARIOS_TABLA/);
+});
+
+
+test('cuentas: registro con aprobación, correo, recuperación, bloqueo, maestro, exportar y actividad', opciones, async (t) => {
+  const db = await baseTemporal();
+  t.after(() => db.borrar());
+  const enviados = [];
+  const correo = { disponible: true, enviar: async (m) => { enviados.push(m); } };
+  const { cfg, api, cerrar } = await servidor(db.pool, {}, { correo, envApp: { REGISTRO_POR_HORA: '50' } });
+  t.after(cerrar);
+  const repo = repoUsuarios(db.pool, cfg);
+  const CLAVE_ADMIN = 'estante-de-roble-9';
+  const yo = await repo.crear({ usuario: 'jurado', nombre: 'Jurado', rol: 'admin', hash: await bcrypt.hash(CLAVE_ADMIN, 12) });
+  await repo.guardarCuenta(yo.id, { correo: 'jurado@correo.co', correo_verificado: true, estado: 'activo' });
+  const admin = (await api('POST', '/api/login', { body: { usuario: 'jurado', contrasena: CLAVE_ADMIN } })).json.token;
+  const codigoPara = (para) => {
+    const m = [...enviados].reverse().find((x) => x.para === para && /\b\d{6}\b/.test(x.texto));
+    return m ? /\b(\d{6})\b/.exec(m.texto)[1] : null;
+  };
+  const MARIA = { nombre: 'María Gómez', usuario: 'maria', correo: 'Maria@Correo.co', contrasena: 'cometa-sobre-el-rio', acepto: true };
+  let tokMaria;
+
+  await t.test('el registro empieza cerrado y solo el admin lo abre', async () => {
+    const e = await api('GET', '/api/registro/estado');
+    assert.deepEqual(e.json, { abierto: false, correo: true });
+    const r = await api('POST', '/api/registro', { body: MARIA });
+    assert.equal(r.status, 403); assert.equal(r.json.codigo, 'cerrado');
+    assert.equal((await api('PUT', '/api/admin/ajustes', { body: { registro_abierto: true } })).status, 401);
+    assert.equal((await api('PUT', '/api/admin/ajustes', { token: admin, body: { registro_abierto: 'si' } })).status, 400);
+    assert.equal((await api('PUT', '/api/admin/ajustes', { token: admin, body: { registro_abierto: true } })).status, 200);
+    assert.equal((await api('GET', '/api/registro/estado')).json.abierto, true);
+  });
+
+  await t.test('registro: datos, contraseña segura, autorización de datos y trampa para robots', async () => {
+    const mal = (cambio) => api('POST', '/api/registro', { body: { ...MARIA, ...cambio } });
+    assert.equal((await mal({ contrasena: 'password123' })).status, 400);
+    assert.equal((await mal({ contrasena: 'maria-cometa-rio' })).status, 400); // contiene el usuario
+    assert.equal((await mal({ correo: 'no-es-correo' })).status, 400);
+    assert.equal((await mal({ acepto: false })).status, 400);
+    const bot = await api('POST', '/api/registro', { body: { ...MARIA, usuario: 'robot', correo: 'robot@x.co', sitio_web: 'http://spam' } });
+    assert.equal(bot.status, 201); // parece que salió bien, pero no se crea nada
+    assert.equal(await repo.porNombre('robot'), null);
+  });
+
+  await t.test('pedir cuenta: queda pendiente, llega el código y se avisa al admin', async () => {
+    const r = await api('POST', '/api/registro', { body: MARIA });
+    assert.equal(r.status, 201); assert.deepEqual(r.json, { ok: true, verificar: true });
+    const u = await repo.porNombre('maria');
+    assert.equal(u.estado, 'pendiente'); assert.equal(u.correo, 'maria@correo.co'); assert.equal(u.rol, 'lector');
+    const codigo = codigoPara('maria@correo.co');
+    assert.match(codigo, /^\d{6}$/);
+    assert.ok(enviados.some((m) => m.para === 'jurado@correo.co' && /pidió una cuenta/.test(m.texto)));
+    // en la base solo hay una huella, nunca el código
+    const { rows } = await db.pool.query('SELECT huella FROM codigos_correo WHERE usuario_id = $1', [u.id]);
+    assert.equal(rows.length, 1); assert.ok(!rows[0].huella.includes(codigo)); assert.equal(rows[0].huella.length, 64);
+    const { rows: [c] } = await db.pool.query('SELECT acepto_datos_en FROM cuentas WHERE usuario_id = $1', [u.id]);
+    assert.ok(c.acepto_datos_en); // queda la fecha de la autorización
+  });
+
+  await t.test('sin aprobar no entra; el mensaje de pendiente solo sale con la contraseña correcta', async () => {
+    const bien = await api('POST', '/api/login', { body: { usuario: 'maria', contrasena: MARIA.contrasena } });
+    assert.equal(bien.status, 403); assert.equal(bien.json.codigo, 'pendiente'); assert.ok(!bien.json.token);
+    const mal = await api('POST', '/api/login', { body: { usuario: 'maria', contrasena: 'otra-cosa-larga-1' } });
+    assert.equal(mal.status, 401); assert.equal(mal.json.codigo, 'credenciales');
+  });
+
+  await t.test('verificar el correo: código errado, correcto y no reutilizable', async () => {
+    assert.equal((await api('POST', '/api/registro/verificar', { body: { correo: 'maria@correo.co', codigo: '000000' } })).status, 400);
+    const ok = await api('POST', '/api/registro/verificar', { body: { correo: 'MARIA@correo.co', codigo: codigoPara('maria@correo.co') } });
+    assert.equal(ok.status, 200); assert.equal(ok.json.pendiente, true);
+    assert.equal((await repo.porNombre('maria')).correoVerificado, true);
+    assert.equal((await api('POST', '/api/registro/verificar', { body: { correo: 'maria@correo.co', codigo: codigoPara('maria@correo.co') } })).status, 400);
+  });
+
+  await t.test('correo o usuario repetidos: el correo no se revela; el usuario sí', async () => {
+    const antes = enviados.length;
+    const r = await api('POST', '/api/registro', { body: { ...MARIA, usuario: 'otra_maria' } });
+    assert.equal(r.status, 201); assert.deepEqual(r.json, { ok: true, verificar: true }); // igual que si fuera nuevo
+    assert.equal(await repo.porNombre('otra_maria'), null);
+    assert.ok(enviados.slice(antes).some((m) => m.para === 'maria@correo.co' && /intentó crear una cuenta/.test(m.subject || m.asunto)));
+    assert.equal((await api('POST', '/api/registro', { body: { ...MARIA, correo: 'nueva@correo.co' } })).status, 409);
+  });
+
+  await t.test('el admin aprueba (y solo el admin); la persona entra', async () => {
+    const lista = await api('GET', '/api/usuarios', { token: admin });
+    assert.equal(lista.json.usuarios[0].usuario, 'maria'); // las pendientes van primero
+    assert.equal(lista.json.usuarios[0].estado, 'pendiente');
+    assert.ok(!lista.texto.includes('$2') && !lista.texto.includes('sesionesDesde'));
+    const id = lista.json.usuarios[0].id;
+    assert.equal((await api('POST', `/api/usuarios/${id}/aprobar`, { body: { rol: 'editor' } })).status, 401);
+    const ap = await api('POST', `/api/usuarios/${id}/aprobar`, { token: admin, body: { rol: 'editor' } });
+    assert.equal(ap.status, 200); assert.equal(ap.json.usuario.estado, 'activo'); assert.equal(ap.json.usuario.rol, 'editor');
+    assert.ok(enviados.some((m) => m.para === 'maria@correo.co' && /aprobada/.test(m.asunto)));
+    assert.equal((await api('POST', `/api/usuarios/${id}/aprobar`, { token: admin })).status, 404); // ya no está pendiente
+    const login = await api('POST', '/api/login', { body: { usuario: 'maria@correo.co', contrasena: MARIA.contrasena } }); // también con el correo
+    assert.equal(login.status, 200);
+    tokMaria = login.json.token;
+    assert.equal((await api('POST', `/api/usuarios/${id}/aprobar`, { token: tokMaria })).status, 403);
+  });
+
+  await t.test('rechazar borra la solicitud', async () => {
+    assert.equal((await api('POST', '/api/registro', { body: { nombre: 'Pedro', usuario: 'pedro', correo: 'pedro@correo.co', contrasena: 'hojas-de-otono-77', acepto: true } })).status, 201);
+    const p = await repo.porNombre('pedro');
+    assert.equal((await api('POST', `/api/usuarios/${p.id}/rechazar`, { token: admin })).status, 200);
+    assert.equal(await repo.porNombre('pedro'), null);
+    assert.equal((await db.pool.query('SELECT count(*)::int AS n FROM cuentas WHERE usuario_id = $1', [p.id])).rows[0].n, 0);
+  });
+
+  await t.test('olvidé mi contraseña: respuesta igual, intentos limitados, cierra sesiones', async () => {
+    const nadie = await api('POST', '/api/clave/olvido', { body: { correo: 'nadie@correo.co' } });
+    const alguien = await api('POST', '/api/clave/olvido', { body: { correo: 'maria@correo.co' } });
+    assert.equal(nadie.status, 200); assert.deepEqual(nadie.json, alguien.json); // no revela si existe
+    const c1 = codigoPara('maria@correo.co');
+    for (let i = 0; i < 5; i++) {
+      assert.equal((await api('POST', '/api/clave/restablecer', { body: { correo: 'maria@correo.co', codigo: '123456', nueva: 'puente-de-piedra-5' } })).status, 400);
+    }
+    // 5 intentos fallidos: el código correcto ya no sirve
+    assert.equal((await api('POST', '/api/clave/restablecer', { body: { correo: 'maria@correo.co', codigo: c1, nueva: 'puente-de-piedra-5' } })).status, 400);
+    // un código nuevo (se simula que pasó un minuto)
+    await db.pool.query("UPDATE codigos_correo SET creado_en = creado_en - interval '2 minutes'");
+    await api('POST', '/api/clave/olvido', { body: { correo: 'maria@correo.co' } });
+    const c2 = codigoPara('maria@correo.co');
+    assert.notEqual(c2, c1);
+    // contraseña débil: no gasta el código
+    assert.equal((await api('POST', '/api/clave/restablecer', { body: { correo: 'maria@correo.co', codigo: c2, nueva: '1234567890' } })).json.codigo, 'datos');
+    await new Promise((r) => setTimeout(r, 1100));
+    const ok = await api('POST', '/api/clave/restablecer', { body: { correo: 'maria@correo.co', codigo: c2, nueva: 'puente-de-piedra-5' } });
+    assert.equal(ok.status, 200);
+    assert.equal((await api('POST', '/api/clave/restablecer', { body: { correo: 'maria@correo.co', codigo: c2, nueva: 'otro-puente-largo-6' } })).status, 400); // un solo uso
+    assert.equal((await api('GET', '/api/yo', { token: tokMaria })).status, 401); // la sesión vieja se cerró
+    const login = await api('POST', '/api/login', { body: { usuario: 'maria', contrasena: 'puente-de-piedra-5' } });
+    assert.equal(login.status, 200);
+    tokMaria = login.json.token;
+  });
+
+  await t.test('bloquear corta la sesión de inmediato; no se puede bloquear a sí mismo', async () => {
+    const id = (await repo.porNombre('maria')).id;
+    await new Promise((r) => setTimeout(r, 1100));
+    assert.equal((await api('PATCH', `/api/usuarios/${id}`, { token: admin, body: { estado: 'bloqueado' } })).status, 200);
+    const r = await api('GET', '/api/libros', { token: tokMaria });
+    assert.equal(r.status, 401); assert.equal(r.json.codigo, 'cuenta_inactiva');
+    assert.equal((await api('POST', '/api/login', { body: { usuario: 'maria', contrasena: 'puente-de-piedra-5' } })).json.codigo, 'inactiva');
+    assert.equal((await api('PATCH', `/api/usuarios/${yo.id}`, { token: admin, body: { estado: 'bloqueado' } })).status, 409);
+    assert.equal((await api('PATCH', `/api/usuarios/${id}`, { token: admin, body: { estado: 'activo' } })).status, 200);
+    tokMaria = (await api('POST', '/api/login', { body: { usuario: 'maria', contrasena: 'puente-de-piedra-5' } })).json.token;
+    assert.ok(tokMaria);
+  });
+
+  let idMaria;
+  await t.test('maestro de libros: todos los libros, filtros, editar, mover y borrar (solo admin)', async () => {
+    for (const titulo of ['Cien años de soledad', '=HYPERLINK("http://malo.co","clic")']) {
+      assert.equal((await api('POST', '/api/libros', { token: tokMaria, body: { titulo, autor: 'García' } })).status, 201);
+    }
+    assert.equal((await api('POST', '/api/libros', { token: admin, body: { titulo: 'Rayuela', autor: 'Cortázar' } })).status, 201);
+    assert.equal((await api('GET', '/api/admin/libros', { token: tokMaria })).status, 403);
+    assert.equal((await api('GET', '/api/admin/libros')).status, 401);
+    const todo = await api('GET', '/api/admin/libros?orden=usuario', { token: admin });
+    assert.equal(todo.json.total, 3);
+    assert.deepEqual(todo.json.libros.map((l) => l.dueno), ['jurado', 'maria', 'maria']);
+    assert.equal((await api('GET', '/api/admin/libros?q=soledad', { token: admin })).json.total, 1);
+    assert.equal((await api('GET', '/api/admin/libros?q=%25', { token: admin })).json.total, 0); // % se busca como texto
+    idMaria = (await repo.porNombre('maria')).id;
+    assert.equal((await api('GET', `/api/admin/libros?usuario=${idMaria}`, { token: admin })).json.total, 2);
+    const libro = todo.json.libros.find((l) => l.titulo === 'Cien años de soledad');
+    const ed = await api('PUT', `/api/admin/libros/${libro.id}`, { token: admin, body: { titulo: 'Cien años de soledad (ed. 50 años)', usuario_id: 'x' } });
+    assert.equal(ed.status, 400);
+    const ed2 = await api('PUT', `/api/admin/libros/${libro.id}`, { token: admin, body: { titulo: 'Cien años de soledad (ed. 50 años)', estado_lectura: 'leido', usuario_id: '999' } });
+    assert.equal(ed2.status, 400); // ese usuario no existe
+    const ed3 = await api('PUT', `/api/admin/libros/${libro.id}`, { token: admin, body: { titulo: 'Cien años de soledad (ed. 50 años)', estado_lectura: 'leido', rol: 'admin', usuario: 'hack' } });
+    assert.equal(ed3.status, 200); assert.equal(ed3.json.estado_lectura, 'leido'); assert.ok(ed3.json.leido_en);
+    // María ve el cambio en su estantería
+    assert.ok((await api('GET', '/api/libros', { token: tokMaria })).json.some((l) => l.titulo === 'Cien años de soledad (ed. 50 años)'));
+    const rayuela = todo.json.libros.find((l) => l.titulo === 'Rayuela');
+    assert.equal((await api('DELETE', `/api/admin/libros/${rayuela.id}`, { token: tokMaria })).status, 403);
+    assert.equal((await api('DELETE', `/api/admin/libros/${rayuela.id}`, { token: admin })).status, 200);
+    assert.equal((await api('DELETE', `/api/admin/libros/${rayuela.id}`, { token: admin })).status, 404);
+  });
+
+  await t.test('exportar: CSV para Excel sin fórmulas peligrosas, JSON sin contraseñas', async () => {
+    assert.equal((await api('GET', '/api/admin/exportar?formato=csv', { token: tokMaria })).status, 403);
+    const c = await api('GET', '/api/admin/exportar?formato=csv', { token: admin });
+    assert.equal(c.status, 200);
+    assert.match(c.h.get('content-disposition'), /^attachment; filename="mi-biblioteca-libros-\d{4}-\d{2}-\d{2}\.csv"$/);
+    assert.match(c.h.get('content-type'), /text\/csv/);
+    assert.ok(c.texto.startsWith('"ID";"Usuario";"Título"') || c.texto.startsWith('\uFEFF"ID"'));
+    assert.ok(c.texto.includes('"\'=HYPERLINK(""http://malo.co"",""clic"")"')); // queda como texto en Excel
+    assert.ok(!/;"=HYPERLINK/.test(c.texto));
+    const j = await api('GET', '/api/admin/exportar?formato=json', { token: admin });
+    assert.equal(j.status, 200);
+    assert.equal(j.json.libros.length, 2); assert.ok(j.json.usuarios.length >= 2);
+    for (const prohibido of ['$2', 'password', 'hash', 'sesionesDesde', 'huella']) assert.ok(!j.texto.includes(prohibido), prohibido);
+  });
+
+  await t.test('actividad: queda lo importante, sin contraseñas ni códigos, y solo la ve el admin', async () => {
+    await api('POST', '/api/login', { body: { usuario: 'no-existe', contrasena: 'clave-secreta-xyz' } });
+    assert.equal((await api('GET', '/api/admin/actividad', { token: tokMaria })).status, 403);
+    const a = await api('GET', '/api/admin/actividad?por=200', { token: admin });
+    assert.equal(a.status, 200);
+    const acciones = new Set(a.json.actividad.map((x) => x.accion));
+    for (const ac of ['registro', 'correo_verificado', 'ingreso', 'ingreso_pendiente', 'ingreso_fallido', 'usuario_aprobado',
+      'usuario_rechazado', 'clave_olvido', 'clave_restablecida', 'usuario_bloqueado', 'usuario_desbloqueado', 'libro_creado',
+      'admin_libro_editado', 'admin_libro_borrado', 'exportar_libros', 'ajustes_cambiados']) assert.ok(acciones.has(ac), ac);
+    const todo = JSON.stringify(a.json);
+    for (const secreto of [CLAVE_ADMIN, MARIA.contrasena, 'puente-de-piedra-5', 'clave-secreta-xyz', 'no-existe']) assert.ok(!todo.includes(secreto), secreto);
+    const fallido = a.json.actividad.find((x) => x.accion === 'ingreso_fallido' && x.usuario_id === null);
+    assert.deepEqual(fallido.detalle, { cuenta_existe: false });
+    const f = await api('GET', `/api/admin/actividad?accion=libro_creado&usuario=${idMaria}`, { token: admin });
+    assert.equal(f.json.total, 2);
+    assert.equal((await api('GET', '/api/admin/actividad?accion=drop table', { token: admin })).status, 200); // filtro raro: se ignora
+    const csvAct = await api('GET', '/api/admin/actividad/exportar', { token: admin });
+    assert.equal(csvAct.status, 200); assert.ok(csvAct.texto.includes('"usuario_aprobado"'));
+  });
+
+  await t.test('uso de la app: cifras para el tablero', async () => {
+    const u = await api('GET', '/api/admin/uso', { token: admin });
+    assert.equal(u.status, 200);
+    assert.equal(u.json.usuarios.total, 2); assert.ok(u.json.usuarios.activos7 >= 2);
+    assert.equal(u.json.libros.total, 2);
+    assert.equal(u.json.porDia.length, 30);
+    assert.ok(u.json.ingresosFallidos7 >= 2);
+    assert.equal((await api('GET', '/api/admin/uso', { token: tokMaria })).status, 403);
+  });
+
+  await t.test('la actividad vieja se borra sola', async () => {
+    const { crearActividad } = require('../actividad');
+    await db.pool.query("INSERT INTO actividad (accion, creado_en) VALUES ('ingreso', now() - interval '400 days')");
+    await crearActividad(db.pool, { dias: 365 }).limpiar();
+    assert.equal((await db.pool.query("SELECT count(*)::int AS n FROM actividad WHERE creado_en < now() - interval '365 days'")).rows[0].n, 0);
+  });
 });

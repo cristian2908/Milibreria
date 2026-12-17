@@ -14,23 +14,43 @@ const HASH_RELLENO = bcrypt.hashSync('relleno-para-igualar-tiempos', COSTO_BCRYP
 
 function repoUsuarios(pool, cfg) {
   const q = cfg.usuarios.q;
-  const nombreSql = q.nombre ? `${q.nombre}::text` : `${q.login}::text`;
-  const cols = `${q.id} AS id, ${q.login}::text AS usuario, ${nombreSql} AS nombre, ${q.rol}::text AS rol`;
+  const nombreSql = q.nombre ? `u.${q.nombre}::text` : `u.${q.login}::text`;
+  // datos de la cuenta (correo, estado...) en la tabla «cuentas»; sin fila = cuenta antigua activa
+  const cols = `u.${q.id} AS id, u.${q.login}::text AS usuario, ${nombreSql} AS nombre, u.${q.rol}::text AS rol,
+    c.correo, COALESCE(c.correo_verificado, false) AS correo_verificado, COALESCE(c.estado, 'activo') AS estado,
+    c.creado_en, c.ultimo_acceso, c.sesiones_desde`;
+  const desde = `${q.tabla} u LEFT JOIN cuentas c ON c.usuario_id = u.${q.id}`;
   const aRol = (v) => Object.keys(cfg.roles).find((k) => cfg.roles[k] === String(v)) || 'lector';
   const deRol = (r) => cfg.roles[r];
-  const fila = (r) => (r ? { id: r.id, usuario: r.usuario, nombre: r.nombre || r.usuario, rol: aRol(r.rol) } : null);
+  const fila = (r) => (r ? {
+    id: r.id, usuario: r.usuario, nombre: r.nombre || r.usuario, rol: aRol(r.rol),
+    correo: r.correo || null, correoVerificado: !!r.correo_verificado, estado: r.estado,
+    creadoEn: r.creado_en || null, ultimoAcceso: r.ultimo_acceso || null,
+    sesionesDesde: r.sesiones_desde ? new Date(r.sesiones_desde).getTime() : null,
+  } : null);
+  const CAMPOS_CUENTA = ['correo', 'correo_verificado', 'estado', 'acepto_datos_en', 'ultimo_acceso', 'sesiones_desde'];
 
   return {
     aRol,
+    /** Por nombre de usuario o por correo (sin distinguir mayúsculas). */
     async porLogin(login) {
       const { rows } = await pool.query(
-        `SELECT ${cols}, ${q.hash}::text AS hash FROM ${q.tabla} WHERE lower(${q.login}::text) = lower($1) LIMIT 2`, [login]
+        `SELECT ${cols}, u.${q.hash}::text AS hash FROM ${desde}
+         WHERE lower(u.${q.login}::text) = lower($1) OR lower(c.correo) = lower($1) LIMIT 2`, [login]
       );
       if (rows.length !== 1) return null; // dos cuentas con el mismo login en distinto caso: no se adivina
       return { ...fila(rows[0]), hash: rows[0].hash };
     },
-    async porId(id) {
-      const { rows } = await pool.query(`SELECT ${cols} FROM ${q.tabla} WHERE ${q.id} = $1`, [id]);
+    async porNombre(login) {
+      const { rows } = await pool.query(`SELECT ${cols} FROM ${desde} WHERE lower(u.${q.login}::text) = lower($1) LIMIT 1`, [login]);
+      return fila(rows[0]);
+    },
+    async porCorreo(correo) {
+      const { rows } = await pool.query(`SELECT ${cols} FROM ${desde} WHERE lower(c.correo) = lower($1) LIMIT 1`, [correo]);
+      return fila(rows[0]);
+    },
+    async porId(id, db = pool) {
+      const { rows } = await db.query(`SELECT ${cols} FROM ${desde} WHERE u.${q.id} = $1`, [id]);
       return fila(rows[0]);
     },
     async hashDe(id) {
@@ -38,17 +58,21 @@ function repoUsuarios(pool, cfg) {
       return rows[0]?.hash || null;
     },
     async lista() {
-      const { rows } = await pool.query(`SELECT ${cols} FROM ${q.tabla} ORDER BY ${q.id}`);
-      return rows.map(fila);
+      const { rows } = await pool.query(
+        `SELECT ${cols}, (SELECT count(*) FROM libros l WHERE l.usuario_id = u.${q.id})::int AS libros
+         FROM ${desde} ORDER BY (COALESCE(c.estado, 'activo') = 'pendiente') DESC, u.${q.id}`
+      );
+      return rows.map((r) => ({ ...fila(r), libros: r.libros }));
     },
-    async crear({ usuario, nombre, rol, hash }) {
+    /** db: un cliente dentro de una transacción (el registro crea usuario y cuenta juntos). */
+    async crear({ usuario, nombre, rol, hash }, db = pool) {
       const c = [q.login, q.hash, q.rol];
       const v = [usuario, hash, deRol(rol)];
       if (q.nombre) { c.push(q.nombre); v.push(nombre || usuario); }
-      const { rows } = await pool.query(
-        `INSERT INTO ${q.tabla} (${c.join(', ')}) VALUES (${c.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING ${cols}`, v
+      const { rows } = await db.query(
+        `INSERT INTO ${q.tabla} (${c.join(', ')}) VALUES (${c.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING ${q.id} AS id`, v
       );
-      return fila(rows[0]);
+      return this.porId(rows[0].id, db);
     },
     async cambiar(id, { nombre, rol, hash }) {
       const sets = [];
@@ -56,24 +80,75 @@ function repoUsuarios(pool, cfg) {
       if (nombre !== undefined && q.nombre) { v.push(nombre); sets.push(`${q.nombre} = $${v.length}`); }
       if (rol !== undefined) { v.push(deRol(rol)); sets.push(`${q.rol} = $${v.length}`); }
       if (hash !== undefined) { v.push(hash); sets.push(`${q.hash} = $${v.length}`); }
-      if (!sets.length) return this.porId(id);
-      v.push(id);
-      const { rows } = await pool.query(`UPDATE ${q.tabla} SET ${sets.join(', ')} WHERE ${q.id} = $${v.length} RETURNING ${cols}`, v);
-      return fila(rows[0]);
+      if (sets.length) {
+        v.push(id);
+        await pool.query(`UPDATE ${q.tabla} SET ${sets.join(', ')} WHERE ${q.id} = $${v.length}`, v);
+      }
+      return this.porId(id);
+    },
+    /** Crea o actualiza la fila de «cuentas» con los campos dados (solo los de la lista). */
+    async guardarCuenta(id, campos, db = pool) {
+      const ks = Object.keys(campos).filter((k) => CAMPOS_CUENTA.includes(k));
+      if (!ks.length) return;
+      const vals = ks.map((k) => campos[k]);
+      await db.query(
+        `INSERT INTO cuentas (usuario_id, ${ks.join(', ')}) VALUES ($1, ${ks.map((_, i) => `$${i + 2}`).join(', ')})
+         ON CONFLICT (usuario_id) DO UPDATE SET ${ks.map((k) => `${k} = EXCLUDED.${k}`).join(', ')}`,
+        [id, ...vals]
+      );
     },
     async borrar(id) {
       await pool.query(`DELETE FROM ${q.tabla} WHERE ${q.id} = $1`, [id]);
+      await pool.query('DELETE FROM cuentas WHERE usuario_id = $1', [id]);
+      await pool.query('DELETE FROM codigos_correo WHERE usuario_id = $1', [id]);
     },
     async cuantosAdmin() {
-      const { rows } = await pool.query(`SELECT count(*)::int AS n FROM ${q.tabla} WHERE ${q.rol}::text = $1`, [cfg.roles.admin]);
+      const { rows } = await pool.query(
+        `SELECT count(*)::int AS n FROM ${desde} WHERE u.${q.rol}::text = $1 AND COALESCE(c.estado, 'activo') = 'activo'`, [cfg.roles.admin]
+      );
       return rows[0].n;
     },
+    async cuantosPendientes() {
+      const { rows } = await pool.query("SELECT count(*)::int AS n FROM cuentas WHERE estado = 'pendiente'");
+      return rows[0].n;
+    },
+    /** Correos verificados de los administradores activos (para avisos). */
+    async correosAdmin() {
+      const { rows } = await pool.query(
+        `SELECT c.correo FROM ${desde} WHERE u.${q.rol}::text = $1 AND c.estado = 'activo' AND c.correo_verificado AND c.correo IS NOT NULL`,
+        [cfg.roles.admin]
+      );
+      return rows.map((r) => r.correo);
+    },
   };
+}
+
+/** Lo que el navegador puede ver de un usuario (sin datos internos de la sesión). */
+function publico(u) {
+  if (!u) return null;
+  const { hash, sesionesDesde, ...resto } = u;
+  return resto;
 }
 
 /** Reglas de contraseña: 10 a 200 caracteres. */
 function contrasenaValida(p) {
   return typeof p === 'string' && p.length >= 10 && p.length <= 200;
+}
+
+// Contraseñas que se adivinan primero (además se rechaza la que contiene el usuario o el correo)
+const COMUNES = new Set(['1234567890', '0123456789', '12345678910', 'contraseña', 'contrasena', 'contraseña1', 'contrasena123',
+  'password', 'password1', 'password12', 'password123', 'qwertyuiop', 'qwerty1234', 'asdfghjkl1', 'iloveyou12', 'teamo12345',
+  'abcdefghij', 'abc1234567', '1q2w3e4r5t', 'zxcvbnm123', 'colombia123', 'medellin123', 'biblioteca', 'milibreria',
+  'mibiblioteca', 'libros1234', 'aaaaaaaaaa', '1111111111', '0000000000', '9876543210']);
+
+/** Motivo por el que una contraseña es débil, o null si sirve. */
+function contrasenaDebil(p, { usuario = '', correo = '' } = {}) {
+  if (!contrasenaValida(p)) return 'La contraseña debe tener entre 10 y 200 caracteres';
+  const m = p.toLowerCase();
+  if (COMUNES.has(m) || /^(.)\1+$/.test(p) || /^\d+$/.test(p)) return 'Esa contraseña es muy fácil de adivinar';
+  const u = String(usuario).toLowerCase(), c = String(correo).toLowerCase().split('@')[0];
+  if ((u.length >= 3 && m.includes(u)) || (c.length >= 3 && m.includes(c))) return 'La contraseña no puede contener tu usuario ni tu correo';
+  return null;
 }
 
 /** Nombre de usuario: 3 a 60 caracteres sin espacios (letras, números, . _ - @ +). */
@@ -107,8 +182,9 @@ function contadorFallos(max, ventanaMs) {
 
 const esBcrypt = (h) => typeof h === 'string' && /^\$2[aby]\$\d\d\$.{53}$/.test(h);
 
-function crearAuth(pool, cfg) {
+function crearAuth(pool, cfg, { actividad } = {}) {
   const repo = repoUsuarios(pool, cfg);
+  const registrar = actividad?.registrar || (() => Promise.resolve());
 
   const firmar = (u) => jwt.sign({ sub: String(u.id), rol: u.rol }, cfg.jwtSecreto, { algorithm: 'HS256', expiresIn: cfg.jwtVence });
 
@@ -129,7 +205,13 @@ function crearAuth(pool, cfg) {
     try {
       const u = await repo.porId(datos.sub ?? datos.id);
       if (!u) return res.status(401).json({ error: 'Sesión no válida', codigo: 'sin_sesion' });
-      req.user = u;
+      // cuenta bloqueada o aún sin aprobar: fuera de inmediato
+      if (u.estado !== 'activo') return res.status(401).json({ error: 'Tu cuenta no está activa', codigo: 'cuenta_inactiva' });
+      // cambio o restablecimiento de contraseña: las sesiones anteriores dejan de valer
+      if (u.sesionesDesde && (datos.iat || 0) < Math.floor(u.sesionesDesde / 1000)) {
+        return res.status(401).json({ error: 'La sesión venció', codigo: 'vencida' });
+      }
+      req.user = publico(u);
       next();
     } catch (e) {
       console.error('verificar sesión:', e.message);
@@ -173,34 +255,53 @@ function crearAuth(pool, cfg) {
         if (u && !esBcrypt(u.hash)) console.warn(`login: el usuario ${u.id} no tiene la contraseña en bcrypt; no puede entrar`);
         if (!u || !ok || hash === HASH_RELLENO) {
           fallar(req, login);
+          // del intento solo se anota a quién (si existe): lo escrito puede ser una contraseña
+          registrar(req, 'ingreso_fallido', { usuario: u || null, detalle: { cuenta_existe: !!u } });
           // mismo mensaje si el usuario no existe o la contraseña está mal
           return res.status(401).json({ error: 'Usuario o contraseña incorrectos', codigo: 'credenciales' });
+        }
+        // la contraseña es correcta: recién ahora se dice si la cuenta espera aprobación
+        if (u.estado === 'pendiente') {
+          registrar(req, 'ingreso_pendiente', { usuario: u });
+          return res.status(403).json({ error: 'Tu cuenta espera la aprobación del administrador', codigo: 'pendiente' });
+        }
+        if (u.estado !== 'activo') {
+          registrar(req, 'ingreso_fallido', { usuario: u, detalle: { estado: u.estado } });
+          return res.status(403).json({ error: 'Tu cuenta no está activa. Escríbele al administrador', codigo: 'inactiva' });
         }
         // hashes viejos con costo bajo: se rehacen con costo 12, sin que el usuario note nada
         if (bcrypt.getRounds(u.hash) < COSTO_BCRYPT) {
           repo.cambiar(u.id, { hash: await bcrypt.hash(contrasena, COSTO_BCRYPT) }).catch(() => {});
         }
-        const { hash: _h, ...publico } = u;
-        res.json({ token: firmar(u), usuario: publico });
+        repo.guardarCuenta(u.id, { ultimo_acceso: new Date() }).catch(() => {});
+        registrar(req, 'ingreso', { usuario: u });
+        res.json({ token: firmar(u), usuario: publico(u) });
       } catch (e) {
         console.error('login:', e.message);
         res.status(500).json({ error: 'Error del servidor' });
       }
     });
 
-    app.get('/api/yo', verificarToken, (req, res) => res.json({ usuario: req.user }));
+    app.get('/api/yo', verificarToken, (req, res) => {
+      actividad?.aperturaApp(req);
+      res.json({ usuario: req.user });
+    });
 
     const limiteCambio = limitador(5, 15 * 60 * 1000);
     app.post('/api/yo/contrasena', verificarToken, limiteCambio, json, async (req, res) => {
       const { actual, nueva } = req.body || {};
-      if (!contrasenaValida(nueva)) return res.status(400).json({ error: 'La nueva contraseña debe tener entre 10 y 200 caracteres', codigo: 'datos' });
+      const debil = contrasenaDebil(nueva, { usuario: req.user.usuario, correo: req.user.correo || '' });
+      if (debil) return res.status(400).json({ error: debil, codigo: 'datos' });
       try {
         const hash = await repo.hashDe(req.user.id);
         if (!esBcrypt(hash) || typeof actual !== 'string' || !(await bcrypt.compare(actual, hash))) {
           return res.status(400).json({ error: 'La contraseña actual no es correcta', codigo: 'credenciales' });
         }
         await repo.cambiar(req.user.id, { hash: await bcrypt.hash(nueva, COSTO_BCRYPT) });
-        res.json({ ok: true });
+        // las otras sesiones abiertas (otro celular, otro navegador) se cierran; esta sigue con un token nuevo
+        await repo.guardarCuenta(req.user.id, { sesiones_desde: new Date(Math.floor(Date.now() / 1000) * 1000) });
+        registrar(req, 'clave_cambiada');
+        res.json({ ok: true, token: firmar(req.user) });
       } catch (e) {
         console.error('cambiar contraseña:', e.message);
         res.status(500).json({ error: 'Error del servidor' });
@@ -211,4 +312,4 @@ function crearAuth(pool, cfg) {
   return { repo, verificarToken, requiereRol, puedeEditar, rutas, firmar };
 }
 
-module.exports = { crearAuth, repoUsuarios, contrasenaValida, usuarioValido, esBcrypt, COSTO_BCRYPT, ROLES };
+module.exports = { crearAuth, repoUsuarios, contrasenaValida, contrasenaDebil, usuarioValido, esBcrypt, publico, COSTO_BCRYPT, ROLES };

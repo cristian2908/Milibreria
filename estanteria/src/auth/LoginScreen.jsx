@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { LANGS, useI18n } from '../i18n.jsx';
 import { usePrefs } from '../prefs.jsx';
-import { entrarApi, mensajeError } from './session.js';
+import { cuentaApi, entrarApi, mensajeError } from './session.js';
+import { OlvideClave, PedirCuenta } from './CuentaSinSesion.jsx';
 
 export function EyeIcon({ open }) {
   return (
@@ -44,10 +45,15 @@ export default function LoginScreen({ aviso, onEntrar }) {
   const [clave, setClave] = useState('');
   const [error, setError] = useState('');
   const [enviando, setEnviando] = useState(false);
+  const [modo, setModo] = useState('entrar'); // entrar | pedir | olvido
+  const [opciones, setOpciones] = useState({ abierto: false, correo: false });
+  const [nota, setNota] = useState('');
   const usuarioRef = useRef(null);
   const claveRef = useRef(null);
 
-  useEffect(() => { usuarioRef.current?.focus(); }, []);
+  // ¿Se aceptan cuentas nuevas? ¿Hay envío de correo para recuperar la contraseña?
+  useEffect(() => { cuentaApi.estado().then(setOpciones).catch(() => {}); }, []);
+  useEffect(() => { if (modo === 'entrar') usuarioRef.current?.focus(); }, [modo]);
 
   async function enviar(e) {
     e.preventDefault();
@@ -82,7 +88,13 @@ export default function LoginScreen({ aviso, onEntrar }) {
           <p>{t('auth.tagline')}</p>
         </div>
 
-        {aviso ? <p className="auth-note" role="status">{t(aviso)}</p> : null}
+        {modo === 'pedir' ? <PedirCuenta conCorreo={opciones.correo} onVolver={() => setModo('entrar')} /> : null}
+        {modo === 'olvido' ? (
+          <OlvideClave onVolver={() => setModo('entrar')} onListo={() => { setNota(t('forgot.done')); setModo('entrar'); }} />
+        ) : null}
+
+        {modo === 'entrar' ? (<>
+        {nota || aviso ? <p className="auth-note" role="status">{nota || t(aviso)}</p> : null}
 
         <form className="auth-form form" onSubmit={enviar} noValidate>
           <div className="field">
@@ -104,7 +116,12 @@ export default function LoginScreen({ aviso, onEntrar }) {
           </button>
         </form>
 
-        <p className="auth-foot">{t('auth.help')}</p>
+        <div className="auth-links">
+          {opciones.correo ? <button type="button" className="link-btn" onClick={() => { setError(''); setModo('olvido'); }}>{t('auth.forgot')}</button> : null}
+          {opciones.abierto ? <button type="button" className="link-btn" onClick={() => { setError(''); setModo('pedir'); }}>{t('auth.createAccount')}</button> : null}
+        </div>
+        <p className="auth-foot">{t(opciones.correo ? 'auth.helpMail' : 'auth.help')}</p>
+        </>) : null}
       </div>
       <div className="auth-prefs">
         {LANGS.filter(([k]) => k !== lang).map(([k, name]) => (

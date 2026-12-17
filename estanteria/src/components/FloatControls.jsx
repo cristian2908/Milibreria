@@ -24,6 +24,8 @@ export const Icon = {
   key: <svg {...S}><circle cx="6.5" cy="13.5" r="3" /><path d="m8.6 11.4 7.4-7.4M13.5 6.5l2 2M11.6 8.4l1.6 1.6" /></svg>,
   users: <svg {...S}><circle cx="7.5" cy="7" r="2.8" /><path d="M2.5 16.5c.6-2.7 2.6-4.2 5-4.2s4.4 1.5 5 4.2" /><path d="M13 4.6a2.6 2.6 0 0 1 0 5M14.6 12.6c1.4.5 2.5 1.7 2.9 3.9" /></svg>,
   logout: <svg {...S}><path d="M8 3.5H4.5v13H8M12.5 6.5 16 10l-3.5 3.5M16 10H8" /></svg>,
+  master: <svg {...S}><rect x="3" y="3.5" width="14" height="13" rx="1.5" /><path d="M3 8h14M3 12.2h14M8 8v8.5" /></svg>,
+  activity: <svg {...S}><path d="M2.5 10.5h3l2-5 3.5 9 2-4.5h4.5" /></svg>,
 };
 const SORT_ICON = { estante: Icon.shelf, titulo: Icon.az, autor: Icon.person, paginas: Icon.pages, estado: Icon.bookmark };
 
@@ -142,6 +144,12 @@ export default function FloatControls({
               <FloatItem icon={Icon.key} onClick={() => { close(false); account.onPassword(); }}>{t('account.password')}</FloatItem>
               {account.onUsers ? (
                 <FloatItem icon={Icon.users} onClick={() => { close(false); account.onUsers(); }}>{t('account.users')}</FloatItem>
+              ) : null}
+              {account.onMaster ? (
+                <FloatItem icon={Icon.master} onClick={() => { close(false); account.onMaster(); }}>{t('account.master')}</FloatItem>
+              ) : null}
+              {account.onActivity ? (
+                <FloatItem icon={Icon.activity} onClick={() => { close(false); account.onActivity(); }}>{t('account.activity')}</FloatItem>
               ) : null}
               <FloatItem icon={Icon.logout} onClick={() => { close(false); account.onLogout(); }}>{t('account.logout')}</FloatItem>
             </div>

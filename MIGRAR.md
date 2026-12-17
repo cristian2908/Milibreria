@@ -120,10 +120,41 @@ ROL_ADMIN=…        ROL_EDITOR=…    ROL_LECTOR=…
 14. **Después:** sigue `SEGURIDAD.md`. Con la app nueva ya quedan cubiertos en el código los
     puntos 6, 7, 8, 9, 10, 11, 12, 13, 14, 17 y 18; revisa sobre todo 1, 3, 5, 16, 19 y 20.
 
+## Parte D · Cuentas nuevas, correo, maestro y actividad (cada paso con un sí)
+
+Esto llega con la versión que agrega: pedir cuenta desde la pantalla de entrada (con tu
+aprobación), verificar el correo, recuperar la contraseña, bloquear cuentas, el maestro de
+libros con exportación y el registro de actividad. Hazlo cuando la app nueva ya esté funcionando.
+
+15. **Copia de la base** (como en el paso 5, con otro nombre:
+    `backups/antes-cuentas-$(date +%F).sql.gz`) y `git pull`.
+16. **Reconstruir y arrancar:** `docker compose -f docker-compose.app.yml up -d --build app-nueva`.
+    Al arrancar, la app crea solas las tablas nuevas (`cuentas`, `codigos_correo`, `actividad`,
+    `ajustes`); no cambia ni borra nada de lo que existe. En el log debe decir
+    «Base lista (8 migraciones revisadas)». Las cuentas que ya existían siguen activas.
+17. **Correo (opcional, recomendado).** Con Gmail: Jurado activa la verificación en 2 pasos y
+    crea una «contraseña de aplicación» en su cuenta de Google. Luego, con un sí:
+    - agrega al `.env` las líneas `SMTP_HOST`, `SMTP_PORT`, `SMTP_USUARIO` y `CORREO_DE` de
+      `.env.example` (no son secretas);
+    - la clave la escribe **Jurado**, sin que se vea en pantalla ni quede en el historial
+      (la contraseña de aplicación de Google va sin espacios):
+      `read -rs SMTP_CLAVE && printf 'SMTP_CLAVE=%s\n' "$SMTP_CLAVE" >> .env && unset SMTP_CLAVE`
+    - revisa solo que exista: `awk -F= '/^SMTP_CLAVE=/{print length($2)}' .env` (16 con Gmail);
+    - reinicia `app-nueva`. En la app, **Usuarios** debe decir «Envío de correos: activo».
+18. **Nginx:** agrega a la zona `login` de `SEGURIDAD.md` también `location = /api/registro` y
+    `location ~ ^/api/(registro/(verificar|reenviar)|clave/(olvido|restablecer))$` (además del
+    límite que ya trae la app). `nginx -t` y solo entonces `nginx -s reload`.
+19. **HTTPS antes de abrir el registro.** Sin HTTPS, las contraseñas viajan sin cifrar; la app
+    lo avisa en Usuarios. Si todavía no hay HTTPS, deja el registro cerrado (así viene) y crea
+    las cuentas tú mismo desde Usuarios.
+20. **Probar** desde el celular: abre el registro en Usuarios, pide una cuenta de prueba con otro
+    correo, verifica el código, apruébala, entra con ella, prueba «¿Olvidaste tu contraseña?»,
+    descarga el CSV del maestro y mira la Actividad. Al final borra la cuenta de prueba.
+
 ## Cómo volver atrás
 
 Restaura la copia del Nginx (`.bak-…`), `nginx -t`, recarga, y `docker compose start <api vieja>`.
-La base no necesita volver atrás: la app nueva solo agregó columnas. Si hiciera falta, la copia
+La base no necesita volver atrás: la app nueva solo agregó columnas y tablas nuevas. Si hiciera falta, la copia
 del paso 5 se restaura con
 `gunzip -c backups/antes-app-nueva-….sql.gz | docker compose exec -T <db> psql -U <usuario> -d <base>`.
 

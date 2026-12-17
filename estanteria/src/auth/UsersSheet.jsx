@@ -1,16 +1,25 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '../i18n.jsx';
 import Hoja from './Hoja.jsx';
-import { contrasenaTemporal, mensajeError, usuariosApi } from './session.js';
+import { adminApi, contrasenaTemporal, mensajeError, usuariosApi } from './session.js';
 
 const ROLES = ['admin', 'editor', 'lector'];
 
 function errorUsuarios(e, t) {
-  const porCodigo = { existe: 'users.exists', ultimo_admin: 'users.lastAdmin', propia: 'users.self', tiene_libros: 'users.hasBooks' };
+  const porCodigo = {
+    existe: 'users.exists', ultimo_admin: 'users.lastAdmin', propia: 'users.self', tiene_libros: 'users.hasBooks', correo_existe: 'users.emailTaken',
+  };
+  if (e?.codigo === 'datos' && e?.message) return e.message; // la API dice qué falta (p. ej. contraseña débil)
   return porCodigo[e?.codigo] ? t(porCodigo[e.codigo]) : mensajeError(e, t);
 }
 
 /** Administración de usuarios (solo admin). */
+// Sin HTTPS las contraseñas viajan sin cifrar: se avisa antes de abrir el registro a otras personas.
+function sinHttps() {
+  const { protocol, hostname } = window.location;
+  return protocol !== 'https:' && hostname !== 'localhost' && hostname !== '127.0.0.1';
+}
+
 export default function UsersSheet({ yo, onClose }) {
   const { t } = useI18n();
   const [lista, setLista] = useState(null);
@@ -19,12 +28,28 @@ export default function UsersSheet({ yo, onClose }) {
   const [abierto, setAbierto] = useState(null); // id con acciones abiertas
   const [nuevo, setNuevo] = useState(false);
 
+  const [ajustes, setAjustes] = useState(null);
+
   const cargar = useCallback(() => {
     usuariosApi.lista().then((r) => setLista(r.usuarios)).catch((e) => setError(errorUsuarios(e, t)));
   }, [t]);
   useEffect(cargar, [cargar]);
+  useEffect(() => { adminApi.ajustes().then(setAjustes).catch(() => {}); }, []);
 
   const hecho = (msg) => { setAviso(msg); setError(''); cargar(); };
+  const pendientes = (lista || []).filter((u) => u.estado === 'pendiente');
+  const cuentas = (lista || []).filter((u) => u.estado !== 'pendiente');
+
+  async function cambiarRegistro(abierto) {
+    setAjustes((a) => ({ ...a, registro_abierto: abierto })); // se ve al instante; si falla, vuelve atrás
+    try {
+      setAjustes(await adminApi.guardarAjustes({ registro_abierto: abierto }));
+      setAviso(t(abierto ? 'users.signupOpened' : 'users.signupClosed')); setError('');
+    } catch (e) {
+      setAjustes((a) => ({ ...a, registro_abierto: !abierto }));
+      setError(errorUsuarios(e, t));
+    }
+  }
 
   return (
     <Hoja titulo={t('users.title')} onClose={onClose} className="sheet-users"
@@ -33,8 +58,29 @@ export default function UsersSheet({ yo, onClose }) {
       <ul className="roles-help">
         {ROLES.map((r) => <li key={r}><strong>{t(`roles.${r}`)}:</strong> {t(`roles.${r}Hint`)}</li>)}
       </ul>
+      {ajustes ? (
+        <div className="admin-setting">
+          <label className="check">
+            <input type="checkbox" checked={ajustes.registro_abierto} onChange={(e) => cambiarRegistro(e.target.checked)} />
+            <span><strong>{t('users.signupToggle')}</strong><br />{t('users.signupHint')}</span>
+          </label>
+          <p className="field-hint">{t(ajustes.correo ? 'users.mailOn' : 'users.mailOff')}</p>
+          {sinHttps() ? <p className="field-hint warn-text">{t('users.httpWarn')}</p> : null}
+        </div>
+      ) : null}
       <p className="ok-msg" role="status" aria-live="polite">{aviso}</p>
       {error ? <p className="err" role="alert">{error}</p> : null}
+
+      {pendientes.length ? (
+        <section className="requests" aria-label={t('users.requests')}>
+          <h3 className="sub-title">{t('users.requests')} <span className="count-pill">{pendientes.length}</span></h3>
+          <ul className="users">
+            {pendientes.map((u) => (
+              <Solicitud key={u.id} u={u} onListo={hecho} onError={(msg) => { setError(msg); setAviso(''); }} />
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {nuevo ? (
         <NuevoUsuario onCancel={() => setNuevo(false)} onCreado={(u, clave) => { setNuevo(false); hecho(t('users.created', { u: u.usuario, clave })); }} />
@@ -44,11 +90,17 @@ export default function UsersSheet({ yo, onClose }) {
 
       {!lista ? <p className="sheet-intro" role="status">{t('shelf.loading')}</p> : (
         <ul className="users" aria-label={t('users.title')}>
-          {lista.map((u) => (
-            <li key={u.id} className="user-row">
+          {cuentas.map((u) => (
+            <li key={u.id} className={`user-row ${u.estado === 'bloqueado' ? 'is-blocked' : ''}`}>
               <div className="user-main">
                 <span className="user-name">{u.nombre}{String(u.id) === String(yo.id) ? <em> · {t('users.you')}</em> : null}</span>
-                <span className="user-login">{u.usuario}</span>
+                <span className="user-login">{u.usuario}{u.correo && u.correo !== u.usuario ? ` · ${u.correo}` : ''}</span>
+                <span className="user-meta">
+                  {u.estado === 'bloqueado' ? <span className="state-pill">{t('users.blocked')}</span> : null}
+                  {u.correo ? <span>{t(u.correoVerificado ? 'users.emailOk' : 'users.emailUnverified')}</span> : null}
+                  {u.ultimoAcceso ? <span>{t('users.lastSeen', { f: new Date(u.ultimoAcceso).toLocaleDateString() })}</span> : null}
+                  {typeof u.libros === 'number' ? <span>{t('users.books', { n: u.libros })}</span> : null}
+                </span>
               </div>
               <span className={`role-pill role-${u.rol}`}>{t(`roles.${u.rol}`)}</span>
               <button type="button" className="link-btn" aria-expanded={abierto === u.id}
@@ -69,7 +121,7 @@ export default function UsersSheet({ yo, onClose }) {
 
 function NuevoUsuario({ onCancel, onCreado }) {
   const { t } = useI18n();
-  const [f, setF] = useState({ usuario: '', nombre: '', rol: 'editor', contrasena: contrasenaTemporal() });
+  const [f, setF] = useState({ usuario: '', nombre: '', correo: '', rol: 'editor', contrasena: contrasenaTemporal() });
   const [error, setError] = useState('');
   const [enviando, setEnviando] = useState(false);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -79,7 +131,8 @@ function NuevoUsuario({ onCancel, onCreado }) {
     if (f.contrasena.length < 10) return setError(t('account.tooShort'));
     setEnviando(true); setError('');
     try {
-      const r = await usuariosApi.crear(f);
+      const { correo, ...resto } = f;
+      const r = await usuariosApi.crear({ ...resto, ...(correo.trim() ? { correo: correo.trim() } : {}) });
       onCreado(r.usuario, f.contrasena);
     } catch (e) {
       setError(errorUsuarios(e, t));
@@ -97,8 +150,12 @@ function NuevoUsuario({ onCancel, onCreado }) {
         <label className="field"><span className="field-label">{t('users.name')}</span>
           <input value={f.nombre} onChange={set('nombre')} autoComplete="off" maxLength={80} /></label>
       </div>
-      <label className="field"><span className="field-label">{t('users.role')}</span>
-        <select value={f.rol} onChange={set('rol')}>{ROLES.map((r) => <option key={r} value={r}>{t(`roles.${r}`)}</option>)}</select></label>
+      <div className="row2">
+        <label className="field"><span className="field-label">{t('users.emailOptional')}</span>
+          <input type="email" value={f.correo} onChange={set('correo')} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={254} /></label>
+        <label className="field"><span className="field-label">{t('users.role')}</span>
+          <select value={f.rol} onChange={set('rol')}>{ROLES.map((r) => <option key={r} value={r}>{t(`roles.${r}`)}</option>)}</select></label>
+      </div>
       <div className="field">
         <label className="field-label" htmlFor="nuevo-clave">{t('users.tempPassword')}</label>
         <div className="pw">
@@ -119,6 +176,7 @@ function NuevoUsuario({ onCancel, onCreado }) {
 function Acciones({ u, esYo, onListo, onError }) {
   const { t } = useI18n();
   const [rol, setRol] = useState(u.rol);
+  const [correo, setCorreo] = useState(u.correo || '');
   const [clave, setClave] = useState(null);
   const [borrando, setBorrando] = useState(false);
   const [ocupado, setOcupado] = useState(false);
@@ -138,6 +196,22 @@ function Acciones({ u, esYo, onListo, onError }) {
         <button type="button" className="btn btn-ghost sm" disabled={ocupado || rol === u.rol}
           onClick={() => hacer(() => usuariosApi.cambiar(u.id, { rol }), t('users.roleChanged', { u: u.nombre }))}>{t('users.saveRole')}</button>
       </div>
+
+      <div className="user-actions">
+        <label className="field grow"><span className="field-label">{t('reg.email')}</span>
+          <input type="email" value={correo} onChange={(e) => setCorreo(e.target.value)} autoComplete="off" autoCapitalize="none"
+            spellCheck={false} maxLength={254} disabled={ocupado} /></label>
+        <button type="button" className="btn btn-ghost sm" disabled={ocupado || correo.trim().toLowerCase() === (u.correo || '')}
+          onClick={() => hacer(() => usuariosApi.cambiar(u.id, { correo: correo.trim() || null }), t('users.emailSaved', { u: u.nombre }))}>{t('users.saveEmail')}</button>
+      </div>
+
+      {esYo ? null : (
+        <button type="button" className="link-btn" disabled={ocupado}
+          onClick={() => hacer(() => usuariosApi.cambiar(u.id, { estado: u.estado === 'bloqueado' ? 'activo' : 'bloqueado' }),
+            t(u.estado === 'bloqueado' ? 'users.unblocked' : 'users.blockedDone', { u: u.nombre }))}>
+          {t(u.estado === 'bloqueado' ? 'users.unblock' : 'users.block')}
+        </button>
+      )}
 
       {clave === null ? (
         <button type="button" className="link-btn" onClick={() => setClave(contrasenaTemporal())}>{t('users.resetPassword')}</button>
@@ -163,5 +237,49 @@ function Acciones({ u, esYo, onListo, onError }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** Solicitud de cuenta: aprobar con un rol, o rechazar (se borra). */
+function Solicitud({ u, onListo, onError }) {
+  const { t } = useI18n();
+  const [rol, setRol] = useState('editor');
+  const [rechazando, setRechazando] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  const hacer = async (fn, msg) => {
+    setOcupado(true);
+    try { await fn(); onListo(msg); } catch (e) { onError(errorUsuarios(e, t)); } finally { setOcupado(false); }
+  };
+  return (
+    <li className="user-row request">
+      <div className="user-main">
+        <span className="user-name">{u.nombre}</span>
+        <span className="user-login">{u.usuario} · {u.correo}</span>
+        <span className="user-meta">
+          <span>{t(u.correoVerificado ? 'users.emailOk' : 'users.emailUnverified')}</span>
+          {u.creadoEn ? <span>{t('users.requested', { f: new Date(u.creadoEn).toLocaleString() })}</span> : null}
+        </span>
+      </div>
+      {!rechazando ? (
+        <div className="user-actions request-actions">
+          <label className="field grow"><span className="field-label">{t('users.role')}</span>
+            <select value={rol} onChange={(e) => setRol(e.target.value)} disabled={ocupado}>
+              {ROLES.map((r) => <option key={r} value={r}>{t(`roles.${r}`)}</option>)}
+            </select></label>
+          <button type="button" className="btn btn-primary sm" disabled={ocupado}
+            onClick={() => hacer(() => usuariosApi.aprobar(u.id, rol), t('users.approved', { u: u.nombre }))}>{t('users.approve')}</button>
+          <button type="button" className="btn btn-ghost sm" disabled={ocupado} onClick={() => setRechazando(true)}>{t('users.reject')}</button>
+        </div>
+      ) : (
+        <div className="user-confirm" role="group" aria-label={t('users.reject')}>
+          <p>{t('users.confirmReject', { u: u.nombre })}</p>
+          <div className="user-actions">
+            <button type="button" className="btn btn-ghost sm" onClick={() => setRechazando(false)}>{t('sheet.cancel')}</button>
+            <button type="button" className="btn btn-danger sm" disabled={ocupado}
+              onClick={() => hacer(() => usuariosApi.rechazar(u.id), t('users.rejected', { u: u.nombre }))}>{t('users.rejectYes')}</button>
+          </div>
+        </div>
+      )}
+    </li>
   );
 }

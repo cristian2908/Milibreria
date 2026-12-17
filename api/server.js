@@ -16,6 +16,11 @@ const usuariosRoutes = require('./usuarios-routes');
 const librosRoutes = require('./libros-routes');
 const estanteriaRoutes = require('./estanteria-routes');
 const isbnRoutes = require('./isbn-routes');
+const registroRoutes = require('./registro-routes');
+const adminRoutes = require('./admin-routes');
+const { crearActividad } = require('./actividad');
+const { crearCorreo } = require('./correo');
+const { crearAjustes } = require('./ajustes');
 
 /** Política de contenido de la app. 'unsafe-eval' es obligatorio para OpenCV.js (recorte de fotos). */
 function politicaApp(htmlIndex) {
@@ -36,7 +41,7 @@ function politicaApp(htmlIndex) {
   ].join('; ');
 }
 
-function crearApp({ pool, cfg, env = process.env }) {
+function crearApp({ pool, cfg, env = process.env, correo = crearCorreo(env) }) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', /^\d+$/.test(String(cfg.trustProxy)) ? Number(cfg.trustProxy) : cfg.trustProxy);
@@ -57,14 +62,19 @@ function crearApp({ pool, cfg, env = process.env }) {
   });
 
   // ── API ──────────────────────────────────────────────────────────────
-  const auth = crearAuth(pool, cfg);
+  const actividad = crearActividad(pool, { dias: Number(env.ACTIVIDAD_DIAS) > 0 ? Number(env.ACTIVIDAD_DIAS) : 365 });
+  const ajustes = crearAjustes(pool);
+  const auth = crearAuth(pool, cfg, { actividad });
+  app.locals.actividad = actividad;
   app.get('/api/salud', async (req, res) => {
     try { await pool.query('SELECT 1'); res.json({ ok: true }); } catch { res.status(503).json({ ok: false }); }
   });
   auth.rutas(app);
-  usuariosRoutes(app, pool, auth);
-  librosRoutes(app, pool, auth);
-  estanteriaRoutes(app, pool, { auth: auth.verificarToken, puedeEditar: auth.puedeEditar });
+  registroRoutes(app, pool, { auth, correo, actividad, ajustes, cfg, env });
+  usuariosRoutes(app, pool, auth, { actividad, correo });
+  adminRoutes(app, pool, { auth, cfg, actividad, ajustes, correo });
+  librosRoutes(app, pool, auth, { actividad });
+  estanteriaRoutes(app, pool, { auth: auth.verificarToken, puedeEditar: auth.puedeEditar, actividad });
   isbnRoutes(app, { auth: auth.verificarToken });
   app.use('/api', (req, res) => res.status(404).json({ error: 'No existe esa ruta' }));
 
@@ -117,6 +127,10 @@ async function iniciar() {
   const aplicadas = await migrar(pool);
   console.log(`Base lista (${aplicadas.length} migraciones revisadas).`);
   const app = crearApp({ pool, cfg });
+  // el registro de actividad se recorta solo (ACTIVIDAD_DIAS, 365 por defecto): al arrancar y cada día
+  const { actividad } = app.locals;
+  actividad.limpiar();
+  setInterval(() => actividad.limpiar(), 24 * 60 * 60 * 1000).unref();
   app.listen(cfg.puerto, () => console.log(`Mi Biblioteca escuchando en el puerto ${cfg.puerto}`));
 }
 
