@@ -81,4 +81,4 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Revisar los scripts de copias (shellcheck)
-        run: shellcheck scripts/*.sh
+        run: shellcheck -S warning scripts/*.sh

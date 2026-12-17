@@ -57,6 +57,7 @@ trap 'rm -f "$parcial"' EXIT
 
 # 1. Base de datos. Las variables $POSTGRES_* son las del contenedor (comillas simples a propósito).
 aviso "copiando la base (servicio $SERVICIO_BD)…"
+# shellcheck disable=SC2016  # las comillas simples son a propósito: se expanden dentro del contenedor
 compose exec -T "$SERVICIO_BD" sh -c \
   'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-privileges' \
   | gzip -9 > "$parcial" || falla "pg_dump no terminó bien"
