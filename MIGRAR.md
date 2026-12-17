@@ -81,7 +81,7 @@ ROL_ADMIN=…        ROL_EDITOR=…    ROL_LECTOR=…
    Antes de agregar el lector, revisa la RAM libre con `free -m`: si quedan menos de 700 MB
    disponibles con todo corriendo, díselo a Jurado y deja el lector para después (la app
    funciona sin él; solo cambia cómo se leen las fotos).
-   Explícale a Jurado antes que, al arrancar, la app corre las migraciones `001` a `007` sobre la
+   Explícale a Jurado antes que, al arrancar, la app corre las migraciones `001` a `008` sobre la
    base compartida: solo **agregan** columnas e índices si faltan (`IF NOT EXISTS`). La app vieja
    sigue funcionando igual.
 9. **Arrancar:** `docker compose up -d --build lector app-nueva` y luego
