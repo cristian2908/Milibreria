@@ -256,6 +256,26 @@ computador; en un celular puede tardar unos segundos más (no bloquea la hoja).
     al límite, Claude. `IA_PROVEEDOR=openrouter` o `anthropic` fuerza uno.
   - `GET /api/libros/analizar/estado` dice qué proveedor está activo (la hoja lo muestra).
 
+### Lector local de fotos (gratis, sin IA)
+
+Servicio aparte en `lector/` (Python: zxing-cpp para el código de barras y RapidOCR para el
+texto). Corre en el servidor junto a la app (`docker-compose.app.yml`, `LECTOR_URL`), sin
+salir a internet y sin claves. Al tocar **«Leer datos de la foto»**:
+
+1. Busca el **código de barras ISBN** en la contraportada (y en la portada), o el **ISBN impreso**
+   («ISBN 978-…»), validado por su dígito de control.
+2. Con el ISBN, la API completa título, autor, editorial y páginas desde el **catálogo abierto**
+   (`api/catalogo.js`: Open Library y Google Books, con caché). Es exacto.
+3. Sin ISBN, lee el texto de la portada (título y autor probables) y muestra hasta **5 libros del
+   catálogo** que coinciden para que el usuario elija; al elegir, se completan sus datos.
+4. Si no encuentra nada y hay IA configurada (OpenRouter o Claude), se intenta con IA. La pestaña
+   **Estante** (lomos) sí necesita IA.
+
+Medido con fotos reales: el código de barras se lee en ~0,1 s; el texto en 0,5–2,5 s, con un pico
+de ~450 MB de RAM (el contenedor tiene un tope de 600 MB y libera el lector de texto tras 10 min
+sin uso). Limitación: el lector de texto no reconoce tildes ni la ñ y a veces pega palabras
+(«AGUJEROSNEGROS»); por eso con texto el usuario confirma el libro del catálogo.
+
 ### Completar por ISBN (catálogo abierto)
 
 Junto al campo ISBN hay un botón de búsqueda (o Enter en el campo). La API consulta

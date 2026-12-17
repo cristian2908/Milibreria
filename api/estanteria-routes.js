@@ -21,6 +21,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
+const { leerConLector, lectorDisponible, lectorUrl } = require('./lector');
 
 const PORTADAS_DIR = process.env.PORTADAS_DIR || path.join(__dirname, 'portadas');
 const PORTADAS_URL = (process.env.PORTADAS_URL || '/portadas').replace(/\/$/, '');
@@ -420,14 +421,32 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
     }
   });
 
-  // ── Leer datos de las fotos (OpenRouter gratis y/o Claude) ──────────
+  // ── Leer datos de las fotos ──────────────────────────────────────────
+  // 1) Lector local (LECTOR_URL): código de barras/ISBN impreso + catálogo abierto. Gratis.
+  // 2) IA (OpenRouter gratis y/o Claude), si hay clave: cuando el lector no encontró nada.
   app.post('/api/libros/analizar', auth, soloEditores, limiteLecturaMin, limiteLecturaDia, big, async (req, res) => {
     const lista = proveedores();
-    if (!lista.length) return res.status(503).json({ error: 'La lectura con IA no está configurada', codigo: 'unavailable' });
+    const conLector = !!lectorUrl();
+    if (!lista.length && !conLector) return res.status(503).json({ error: 'La lectura de fotos no está configurada', codigo: 'unavailable' });
     const front = parseDataUrl(req.body?.portada);
     const lomos = req.body?.modo === 'lomos';
     const back = !lomos && req.body?.contraportada ? parseDataUrl(req.body.contraportada) : null;
     if (!front) return res.status(400).json({ error: lomos ? 'Falta la foto del estante' : 'Falta la foto de la portada' });
+
+    if (lomos && !lista.length) {
+      return res.status(503).json({ error: 'Leer lomos necesita un proveedor de IA (OpenRouter o Claude)', codigo: 'unavailable' });
+    }
+
+    if (!lomos && conLector) {
+      try {
+        const r = await leerConLector({ front, back });
+        // con ISBN o con libros del catálogo para elegir, basta; si solo hay texto suelto, la IA (si hay) lo intenta
+        if (r && (r.isbn || r.candidatos?.length || !lista.length)) return res.json({ ...r, _proveedor: 'lector' });
+      } catch (e) {
+        console.error('analizar lector:', e.message);
+      }
+      if (!lista.length) return res.status(502).json({ error: 'No se pudieron leer las fotos', codigo: 'fallo' });
+    }
 
     if (lomos) {
       const prompt = SHELF_PROMPT + `\n\nCategorías existentes: ${limpiarCategorias(req.body?.categorias).join(' | ') || '(ninguna)'}.`;
@@ -469,9 +488,14 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
   });
 
   // ── ¿Con qué se leen las fotos? (para el texto de la interfaz) ──────
-  app.get('/api/libros/analizar/estado', auth, (req, res) => {
-    const lista = proveedores().map((f) => (f === leerConOpenRouter ? 'openrouter' : 'anthropic'));
-    res.json({ disponible: lista.length > 0, proveedores: lista, modelos: lista[0] === 'openrouter' ? OPENROUTER_MODELS : [MODEL] });
+  app.get('/api/libros/analizar/estado', auth, async (req, res) => {
+    const ia = proveedores().map((f) => (f === leerConOpenRouter ? 'openrouter' : 'anthropic'));
+    const lector = lectorUrl() ? await lectorDisponible() : false;
+    const lista = [...(lector ? ['lector'] : []), ...ia];
+    res.json({
+      disponible: lista.length > 0, proveedores: lista, lomos: ia.length > 0,
+      modelos: ia[0] === 'openrouter' ? OPENROUTER_MODELS : ia.length ? [MODEL] : [],
+    });
   });
 
   // ── Crear libro con todos los campos de la estantería ────────────────

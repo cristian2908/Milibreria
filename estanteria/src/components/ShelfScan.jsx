@@ -139,7 +139,7 @@ export default function ShelfScan({ tabs, onSave, onDone, onCancel, source, toke
             {t(reading ? 'shelf.readingBtn' : scan.state === 'done' ? 'sheet.readAgain' : 'shelf.read')}
           </button>
           <p className={`scan-msg is-${scan.state}`} aria-live="polite">
-            {t(canScan === false ? 'sheet.readNoScan' : scan.msg || (!photo ? 'shelf.first' : 'shelf.ready'), { n: items.length })}
+            {t(canScan === false ? 'shelf.needsAi' : scan.msg || (!photo ? 'shelf.first' : 'shelf.ready'), { n: items.length })}
           </p>
         </div>
 

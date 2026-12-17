@@ -67,19 +67,26 @@ ROL_ADMIN=…        ROL_EDITOR=…    ROL_LECTOR=…
    read -rs -p "Clave de OpenRouter: " K && printf '\nOPENROUTER_API_KEY=%s\nIA_PROVEEDOR=auto\n' "$K" >> .env && unset K
    ```
 
-   Sin clave la app funciona igual, pero «Leer con IA» queda desactivado.
-8. **Servicio nuevo en `docker-compose.yml`:** copia el bloque `app-nueva` de
-   `docker-compose.app.yml`, con:
+   Sin clave la app funciona igual: las fotos se leen con el lector local (paso 8) y solo
+   «Leer lomos» (pestaña Estante) queda desactivado. La clave es opcional.
+8. **Servicio nuevo en `docker-compose.yml`:** copia los bloques `app-nueva` y `lector` de
+   `docker-compose.app.yml` (el lector lee el código de barras ISBN y el texto impreso de las
+   fotos, gratis y sin IA; ocupa hasta 600 MB de RAM solo mientras lee texto), con:
+   - `build: ./lector` apuntando a la carpeta `lector/` del repositorio;
    - `build:` apuntando a `~/Milibreria` (ruta absoluta o relativa al compose);
    - `DB_HOST:` con el nombre real del servicio de PostgreSQL;
    - el volumen de portadas apuntando a la misma carpeta que ya sirve Nginx. El contenedor corre
      como el usuario `node` (uid 1000): si esa carpeta no permite escribir a ese uid, propón
      `sudo chown -R 1000:1000 <carpeta>` o un grupo compartido, y espera el sí.
-   Explícale a Jurado antes que, al arrancar, la app corre las migraciones `001` a `006` sobre la
+   Antes de agregar el lector, revisa la RAM libre con `free -m`: si quedan menos de 700 MB
+   disponibles con todo corriendo, díselo a Jurado y deja el lector para después (la app
+   funciona sin él; solo cambia cómo se leen las fotos).
+   Explícale a Jurado antes que, al arrancar, la app corre las migraciones `001` a `007` sobre la
    base compartida: solo **agregan** columnas e índices si faltan (`IF NOT EXISTS`). La app vieja
    sigue funcionando igual.
-9. **Arrancar:** `docker compose up -d --build app-nueva` y luego
-   `docker compose logs --tail 30 app-nueva`. Debe decir «Base lista» y «escuchando en el
+9. **Arrancar:** `docker compose up -d --build lector app-nueva` y luego
+   `docker compose logs --tail 30 app-nueva`. El lector se revisa con
+   `docker compose exec lector python -c "import urllib.request;print(urllib.request.urlopen('http://localhost:8088/salud').read())"`. Debe decir «Base lista» y «escuchando en el
    puerto 3000». Si dice que falta `JWT_SECRET` o que no existe la tabla de usuarios, vuelve
    al paso 7.
 10. **Probar:**
@@ -87,6 +94,9 @@ ROL_ADMIN=…        ROL_EDITOR=…    ROL_LECTOR=…
     - Jurado abre `http://<IP-del-servidor-en-la-casa>:8081` en el celular (en la misma red
       Wi-Fi), entra con su usuario y contraseña de siempre y revisa que estén sus libros.
     - En «Menú → Usuarios» (solo admin) revisa que estén todas las cuentas con su rol.
+    - **Lector:** Agregar → Con fotos → foto de la contraportada con el código de barras →
+      «Leer datos de la foto». Debe llenar título, autor y páginas desde Open Library. Si dice que
+      no se pudo leer, mira `docker compose logs --tail 30 lector app-nueva`.
     - La app vieja sigue respondiendo como antes.
     - Si nadie tiene rol admin, crea uno sin que la contraseña quede en pantalla:
       `docker compose exec app-nueva node crear-usuario.js` (la escribe Jurado).

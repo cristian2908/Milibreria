@@ -32,6 +32,8 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
   const [scan, setScan] = useState({ state: 'idle', msg: '' });
   const [canScan, setCanScan] = useState(null);
   const [provider, setProvider] = useState(null);
+  const [canShelf, setCanShelf] = useState(null);
+  const [candidatos, setCandidatos] = useState([]); // libros del catálogo que coinciden con el texto leído
   const [readText, setReadText] = useState('');
   const [saving, setSaving] = useState(false);
   const [suggested, setSuggested] = useState([]);
@@ -43,7 +45,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
   const canLookup = source === 'api';
   const titleRef = useRef(null);
 
-  useEffect(() => { scanInfo(source, token).then((i) => { setCanScan(i.available); setProvider(i.provider); }); }, [source, token]);
+  useEffect(() => { scanInfo(source, token).then((i) => { setCanScan(i.available); setProvider(i.provider); setCanShelf(i.shelf); }); }, [source, token]);
 
   // OpenCV pesa ~4 MB comprimido: se empieza a bajar al abrir la hoja en modo fotos
   useEffect(() => { if (open && mode === 'fotos') loadOpenCVFrom(OPENCV_URLS).catch(() => {}); }, [open, mode]);
@@ -73,7 +75,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
     isbnAbortRef.current?.abort();
     setIsbnLook({ state: 'idle', msg: '', source: '' }); setCatalogCover(null);
     setForm(EMPTY); setFront(null); setBack(null); setUseCrop(true);
-    setScan({ state: 'idle', msg: '' }); setErr(''); setSaving(false); setSuggested([]); setReadText('');
+    setScan({ state: 'idle', msg: '' }); setErr(''); setSaving(false); setSuggested([]); setReadText(''); setCandidatos([]);
   };
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target ? e.target.value : e }));
@@ -136,7 +138,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setScan({ state: 'reading', msg: back ? 'sheet.readingBoth' : 'sheet.readingFront' });
-    setErr('');
+    setErr(''); setCandidatos([]);
     try {
       const opts = { maxSide: 1400, quality: 0.82 };
       const fFull = await renderImage(front.img, useCrop && front.quad ? { ...opts, quad: front.quad } : opts);
@@ -159,7 +161,12 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
         categories: f.categories.length ? f.categories : sugg,
       }));
       const low = r.confianza === 'baja';
-      const msg = r._descripcion_descartada ? 'sheet.descDiscarded' : low ? 'sheet.readLow' : 'sheet.readDone';
+      const lista = Array.isArray(r.candidatos) ? r.candidatos.filter((c) => c && c.titulo).slice(0, 5) : [];
+      setCandidatos(lista);
+      const msg = r._descripcion_descartada ? 'sheet.descDiscarded'
+        : lista.length ? 'sheet.pickCandidate'
+        : r._proveedor === 'lector' && r.isbn && !low ? 'sheet.readIsbn'
+        : low ? 'sheet.readLow' : 'sheet.readDone';
       setScan({ state: 'done', msg });
       setTimeout(() => titleRef.current?.focus({ preventScroll: true }), 50);
       // con el ISBN leído, el catálogo completa lo que la foto no trae (páginas sobre todo)
@@ -172,6 +179,14 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
         : 'sheet.readFail';
       setScan({ state: 'error', msg });
     }
+  };
+
+  /** El usuario eligió uno de los libros del catálogo: su título y autor reemplazan lo leído. */
+  const elegirCandidato = (c) => {
+    setCandidatos([]);
+    setForm((f) => ({ ...f, title: c.titulo || f.title, author: c.autor || f.author, isbn: c.isbn || f.isbn }));
+    setScan({ state: 'done', msg: 'sheet.readDone' });
+    if (c.isbn && canLookup) searchIsbn(c.isbn, { auto: true });
   };
 
   /**
@@ -286,7 +301,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
             onSave={(b) => onSave(canUpload ? b : { ...b, spine: '' })}
             onDone={() => { reset(); onClose(); }}
             onCancel={() => { reset(); onClose(); }}
-            source={source} token={token} categories={categories} existingTitles={existingTitles} canScan={canScan}
+            source={source} token={token} categories={categories} existingTitles={existingTitles} canScan={canShelf === false ? false : canScan}
           />
         ) : (<>
         <div className="sheet-body">
@@ -331,12 +346,29 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
                 {scan.state === 'reading' ? <span className="spinner" aria-hidden="true" /> : (
                   <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7V4.5A1.5 1.5 0 0 1 4.5 3H7M13 3h2.5A1.5 1.5 0 0 1 17 4.5V7M17 13v2.5a1.5 1.5 0 0 1-1.5 1.5H13M7 17H4.5A1.5 1.5 0 0 1 3 15.5V13M6 10h8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
                 )}
-                {t(scan.state === 'reading' ? 'sheet.reading' : scan.state === 'done' ? 'sheet.readAgain' : 'sheet.read')}
+                {t(scan.state === 'reading' ? 'sheet.reading'
+                  : provider === 'lector' ? (scan.state === 'done' ? 'sheet.readLocalAgain' : 'sheet.readLocal')
+                  : scan.state === 'done' ? 'sheet.readAgain' : 'sheet.read')}
               </button>
               <p className={`scan-msg is-${scan.state}`} aria-live="polite">
                 {t(canScan === false ? 'sheet.readNoScan'
-                  : scan.msg || (!front ? 'sheet.readFirst' : provider === 'openrouter' ? 'sheet.readUsesOpenRouter' : 'sheet.readUsesClaude'))}
+                  : scan.msg || (!front ? 'sheet.readFirst'
+                    : provider === 'lector' ? 'sheet.readUsesLector'
+                    : provider === 'openrouter' ? 'sheet.readUsesOpenRouter' : 'sheet.readUsesClaude'))}
               </p>
+              {candidatos.length ? (
+                <div className="candidatos" role="group" aria-label={t('sheet.candidates')}>
+                  {candidatos.map((c, i) => (
+                    <button key={`${c.isbn || ''}-${i}`} type="button" className="candidato" onClick={() => elegirCandidato(c)}>
+                      <span className="candidato-titulo">{c.titulo}</span>
+                      <span className="candidato-meta">{[c.autor, c.anio].filter(Boolean).join(' · ')}</span>
+                    </button>
+                  ))}
+                  <button type="button" className="link-btn" onClick={() => { setCandidatos([]); setScan({ state: 'done', msg: 'sheet.readLow' }); }}>
+                    {t('sheet.candidatesNone')}
+                  </button>
+                </div>
+              ) : null}
               {readText ? (
                 <details className="read-text">
                   <summary>{t('sheet.readText')}</summary>

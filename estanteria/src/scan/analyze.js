@@ -28,15 +28,24 @@ export async function scanAvailable(source) {
   return !!(await getSample());
 }
 
-/** Disponibilidad y proveedor: { available, provider: 'claude' | 'openrouter' | null } */
+/**
+ * Disponibilidad y proveedor: { available, provider: 'lector' | 'openrouter' | 'claude' | null, shelf }
+ * 'lector' = lector local del servidor (código de barras y texto impreso, sin IA).
+ * shelf: si se pueden leer lomos (eso necesita IA).
+ */
 export async function scanInfo(source, token) {
-  if (source !== 'api') return { available: !!(await getSample()), provider: 'claude' };
+  if (source !== 'api') { const ok = !!(await getSample()); return { available: ok, provider: 'claude', shelf: ok }; }
   try {
     const r = await fetch(`${API}/libros/analizar/estado`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-    if (!r.ok) return { available: true, provider: null }; // API sin la ruta de estado: se intenta igual
+    if (!r.ok) return { available: true, provider: null, shelf: true }; // API sin la ruta de estado: se intenta igual
     const j = await r.json();
-    return { available: !!j.disponible, provider: j.proveedores?.[0] === 'openrouter' ? 'openrouter' : 'claude' };
-  } catch { return { available: true, provider: null }; }
+    const p = j.proveedores?.[0];
+    return {
+      available: !!j.disponible,
+      provider: p === 'lector' ? 'lector' : p === 'openrouter' ? 'openrouter' : p ? 'claude' : null,
+      shelf: j.lomos ?? !!j.disponible,
+    };
+  } catch { return { available: true, provider: null, shelf: true }; }
 }
 
 /**

@@ -14,3 +14,6 @@ backups
 *.dump
 *.zip
 *.log
+
+# el lector tiene su propia imagen (lector/Dockerfile)
+lector

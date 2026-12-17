@@ -1,0 +1,8 @@
+fastapi==0.115.*
+uvicorn==0.32.*
+python-multipart
+pillow
+numpy<2.3
+zxing-cpp==3.2.*
+rapidocr_onnxruntime==1.2.3
+onnxruntime

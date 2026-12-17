@@ -12,10 +12,24 @@ services:
       DB_HOST: db                # nombre del servicio de PostgreSQL en tu docker-compose
       PORT: 3000
       TRUST_PROXY: 1
+      LECTOR_URL: http://lector:8088   # lector local de fotos (gratis, sin IA)
     volumes:
       - ./portadas:/app/api/portadas   # la misma carpeta de fotos que ya sirve Nginx
     ports:
       - "8081:3000"              # solo para probar; quítalo cuando Nginx apunte a la app nueva
     depends_on:
       - db
+      - lector
     restart: unless-stopped
+
+  # Lector local de fotos: código de barras ISBN y texto impreso, sin IA ni pagos.
+  # Sin "ports": solo lo ve la app por la red interna de Docker. No sale a internet;
+  # los datos del catálogo los busca la app con el ISBN.
+  lector:
+    build: ./lector
+    restart: unless-stopped
+    mem_limit: 600m              # techo de RAM: protege a PostgreSQL y a Node en un servidor de 2 GB
+    cpus: "1.5"
+    environment:
+      HILOS: "2"
+      DESCARGAR_OCR_TRAS: "600"  # libera el lector de texto tras 10 min sin uso
