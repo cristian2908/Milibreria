@@ -46,3 +46,22 @@ export function layoutShelf(books, coverWidth, gap = 2) {
   });
   return { slots, totalWidth: Math.max(0, x - gap), maxHeight: maxH };
 }
+
+/**
+ * Reparte los libros en filas: cuando el siguiente ya no cabe en rowWidth, pasa a una
+ * fila nueva debajo. Cada slot lleva su X dentro de la fila (x) y el número de fila (row).
+ */
+export function layoutRows(books, coverWidth, rowWidth, gap = 2) {
+  const { slots, maxHeight } = layoutShelf(books, coverWidth, gap);
+  const rows = [];
+  let start = 0;
+  for (const s of slots) {
+    if (!rows.length || s.x + s.width - start > rowWidth) {
+      // un libro más ancho que la fila igual ocupa la suya
+      rows.push([]);
+      start = s.x;
+    }
+    rows[rows.length - 1].push({ ...s, x: s.x - start, row: rows.length - 1 });
+  }
+  return { rows, maxHeight };
+}

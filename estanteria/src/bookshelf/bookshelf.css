@@ -1,23 +1,22 @@
 /* Estantería 3D — Mi Biblioteca */
 .bs-scroller {
   position: relative;
+  isolation: isolate;
   width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scroll, rgb(255 255 255 / .18)) transparent;
-  overscroll-behavior-x: contain;
-  touch-action: pan-x;
+  overflow: hidden;
+  overflow: clip; /* sin desplazamiento propio: el foco del teclado mueve la página, no el estante */
 }
-.bs-scroller::-webkit-scrollbar { height: 6px; }
-.bs-scroller::-webkit-scrollbar-thumb { background: var(--scroll, rgb(255 255 255 / .18)); border-radius: 3px; }
+/* Marca el ancho del estante: los mismos márgenes que el cuadro de información (.caption) */
+.bs-measure { height: 0; margin: 0 22px; }
+@media (min-width: 720px) { .bs-measure { margin: 0 40px; } }
 
-.bs-stage { position: relative; transform-style: preserve-3d; }
+/* Una fila por escenario, para que todas se vean de frente. Solo los libros reciben toques. */
+.bs-stage { position: absolute; left: 0; transform-style: preserve-3d; pointer-events: none; }
+.bs-row { pointer-events: auto; }
 
 .bs-shelf, .bs-row, .bs-slot, .bs-book { position: absolute; transform-style: preserve-3d; }
 .bs-slot { bottom: 0; }
-.bs-book { top: 0; cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }
+.bs-book { scroll-margin: 24px 0 120px; top: 0; cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }
 
 /* Hover: el libro asoma un poco del estante (solo con puntero real) */
 @media (hover: hover) {

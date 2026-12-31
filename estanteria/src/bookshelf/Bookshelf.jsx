@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Book3D from './Book3D.jsx';
 import { useCoverInfos } from './useCoverInfo.js';
-import { layoutShelf, clamp } from './geometry.js';
+import { layoutRows, clamp } from './geometry.js';
 import './bookshelf.css';
 
 const PERSPECTIVE = 1100;
+const PLANK = 16; // canto de la tabla
+const ROW_PAD = 14; // aire entre el borde de la tabla y los libros
+const ROW_GAP = 64; // entre una tabla y los libros de la fila de abajo
 
 function useReducedMotion() {
   const [r, setR] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -19,100 +22,78 @@ function useReducedMotion() {
 }
 
 /**
- * Estantería 3D interactiva.
+ * Estantería 3D interactiva. Cada tabla mide lo mismo que el cuadro de información;
+ * los libros que no caben pasan a una fila nueva debajo.
  *
  * props:
  *  - books: [{ id, title, author, cover, pages, description, spineColor?, aspect?,
  *             format?: 'fisico'|'virtual', readStatus?: 'pendiente'|'leyendo'|'leido', note? }]
  *  - onSelectionChange?: ({ id, face }) => void   face: 'front' | 'inside' | 'back' | null
  *  - coverWidth?: ancho de portada fijo; si se omite se adapta al contenedor
- *  - reveal?: { id, n } — lleva el estante hasta ese libro y lo saca (p. ej. al agregarlo)
+ *  - reveal?: { id, n } — lleva la página hasta la fila de ese libro y lo saca (p. ej. al agregarlo)
  *  - goto?: { face, n } — cambia la vista del libro abierto: 'front' | 'inside' | 'back' | null
  */
 export default function Bookshelf({ books, onSelectionChange, coverWidth: fixedWidth, reveal, goto }) {
   const scrollerRef = useRef(null);
-  const stageRef = useRef(null);
-  const [autoWidth, setAutoWidth] = useState(150);
-  const [sel, setSel] = useState(null); // { id, face, dx }
+  const measureRef = useRef(null);
+  const [viewW, setViewW] = useState(390); // ancho disponible
+  const [panelW, setPanelW] = useState(346); // ancho del cuadro de información
+  const [sel, setSel] = useState(null); // { id, face }
   const reducedMotion = useReducedMotion();
   const infos = useCoverInfos(books);
 
-  const coverWidth = fixedWidth || autoWidth;
+  useLayoutEffect(() => {
+    const el = scrollerRef.current, m = measureRef.current;
+    if (!el || !m) return;
+    const measure = () => { setViewW(el.clientWidth); setPanelW(m.clientWidth); };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    ro.observe(m);
+    return () => ro.disconnect();
+  }, []);
 
   // Ancho de portada según el tamaño del contenedor (móvil ↔ escritorio)
-  useLayoutEffect(() => {
-    const el = scrollerRef.current;
-    if (!el || fixedWidth) return;
-    const ro = new ResizeObserver(([e]) => setAutoWidth(Math.round(clamp(e.contentRect.width * 0.36, 118, 180))));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [fixedWidth]);
+  const coverWidth = fixedWidth || Math.round(clamp(viewW * 0.36, 118, 180));
+  const depth = coverWidth + 22;
+  // El canto de la tabla está más cerca y se ve más grande: se compensa para que calce con el cuadro
+  const shelfW = Math.round(panelW * (1 - depth / 2 / PERSPECTIVE));
 
   const withAspect = useMemo(
     () => books.map((b) => ({ ...b, aspect: infos[b.id]?.aspect || b.aspect, spineAspect: infos[b.id]?.spineAspect || null })),
     [books, infos]
   );
-  const { slots, totalWidth, maxHeight } = useMemo(
-    () => layoutShelf(withAspect, coverWidth),
-    [withAspect, coverWidth]
+  const { rows, maxHeight } = useMemo(
+    () => layoutRows(withAspect, coverWidth, shelfW - ROW_PAD * 2),
+    [withAspect, coverWidth, shelfW]
   );
-  const slotById = useMemo(() => Object.fromEntries(slots.map((s) => [s.id, s])), [slots]);
+  const slotById = useMemo(() => Object.fromEntries(rows.flat().map((s) => [s.id, s])), [rows]);
+  const bookById = useMemo(() => Object.fromEntries(withAspect.map((b) => [b.id, b])), [withAspect]);
 
-  const padX = Math.round(coverWidth * 0.9);
+  const shelfX = (viewW - shelfW) / 2;
   const padTop = Math.round(maxHeight * 0.62);
-  const plank = 16;
   const padBottom = 34;
-  const depth = coverWidth + 22;
-  const stageW = Math.max(totalWidth + padX * 2, 0);
-  const stageH = padTop + maxHeight + plank + padBottom;
+  const rowStep = maxHeight + PLANK + ROW_GAP;
+  const totalH = padTop + rowStep * rows.length - ROW_GAP + padBottom;
 
   const pullZ = Math.round(coverWidth * 0.72);
   const frontZ = Math.round(coverWidth * 1.25);
   const lift = Math.round(maxHeight * 0.2);
   // Abierto ocupa dos anchos: acercarlo solo hasta que la doble página quepa en pantalla
-  const [viewW, setViewW] = useState(390);
-  useLayoutEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([e]) => setViewW(e.contentRect.width));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
   const maxScale = (viewW * 0.94) / (coverWidth * 2);
   const openZ = Math.round(clamp(PERSPECTIVE * (1 - 1 / Math.max(maxScale, 0.5)), -coverWidth, frontZ * 1.15));
 
-  // Mantiene el punto de fuga en el centro de lo visible mientras se hace scroll
-  const syncOrigin = useCallback(() => {
-    const sc = scrollerRef.current, st = stageRef.current;
-    if (!sc || !st) return;
-    st.style.perspectiveOrigin = `${sc.scrollLeft + sc.clientWidth / 2}px ${padTop + maxHeight * 0.45}px`;
-  }, [padTop, maxHeight]);
-  useLayoutEffect(syncOrigin, [syncOrigin, stageW]);
-
-  // Centra horizontalmente el estante al cargar si cabe completo
-  useLayoutEffect(() => {
-    const sc = scrollerRef.current;
-    if (sc && sc.scrollWidth > sc.clientWidth && sc.scrollLeft === 0) {
-      sc.scrollLeft = Math.max(0, padX - 16);
-      syncOrigin();
-    }
-  }, [padX, syncOrigin]);
-
-  const dxFor = useCallback((id) => {
-    const sc = scrollerRef.current, s = slotById[id];
-    if (!sc || !s) return 0;
-    const visibleCenter = sc.scrollLeft + sc.clientWidth / 2;
-    return Math.round(visibleCenter - (padX + s.x + s.width / 2));
-  }, [slotById, padX]);
+  // Cuánto se corre cada libro para quedar centrado al abrirse
+  const dxFor = (s) => Math.round(viewW / 2 - (shelfX + ROW_PAD + s.x + s.width / 2));
 
   const activate = useCallback((id) => {
     setSel((cur) => {
-      if (!cur || cur.id !== id) return { id, face: 'front', dx: dxFor(id) };
+      if (!cur || cur.id !== id) return { id, face: 'front' };
       if (cur.face === 'front') return { ...cur, face: 'inside' };
       if (cur.face === 'inside') return { ...cur, face: 'back' };
       return null;
     });
-  }, [dxFor]);
+  }, []);
 
   const close = useCallback(() => setSel(null), []);
 
@@ -122,21 +103,30 @@ export default function Bookshelf({ books, onSelectionChange, coverWidth: fixedW
     return () => window.removeEventListener('keydown', onKey);
   }, [close]);
 
-  // Mostrar un libro desde fuera (recién agregado): centrarlo con scroll y sacarlo
+  // Al cambiar el ancho, un libro puede pasar de fila y volver a montarse: conserva el foco del teclado
+  const focusedId = useRef(null);
+  useLayoutEffect(() => {
+    if (focusedId.current == null || document.activeElement !== document.body) return;
+    const el = [...scrollerRef.current.querySelectorAll('[data-book]')].find((n) => n.dataset.book === focusedId.current);
+    if (el) el.focus({ preventScroll: true });
+    else focusedId.current = null;
+  }, [rows]);
+
+  // Mostrar un libro desde fuera (recién agregado): llevar la página a su fila y sacarlo
   const revealed = useRef(0);
   const revealReady = !!(reveal?.id && slotById[reveal.id]);
   useEffect(() => {
     if (!revealReady || revealed.current === reveal.n) return;
-    const sc = scrollerRef.current, s = slotById[reveal.id];
+    const sc = scrollerRef.current;
     if (!sc) return;
     revealed.current = reveal.n;
     setSel(null);
-    const target = Math.max(0, padX + s.x + s.width / 2 - sc.clientWidth / 2);
-    sc.scrollTo({ left: target, behavior: reducedMotion ? 'auto' : 'smooth' });
-    const t = setTimeout(() => {
-      syncOrigin();
-      setSel({ id: reveal.id, face: 'front', dx: dxFor(reveal.id) });
-    }, reducedMotion ? 0 : 650);
+    const middle = padTop + slotById[reveal.id].row * rowStep + maxHeight / 2;
+    window.scrollTo({
+      top: Math.max(0, sc.getBoundingClientRect().top + window.scrollY + middle - window.innerHeight / 2),
+      behavior: reducedMotion ? 'auto' : 'smooth',
+    });
+    const t = setTimeout(() => setSel({ id: reveal.id, face: 'front' }), reducedMotion ? 0 : 650);
     return () => clearTimeout(t);
   }, [reveal?.n, revealReady]);
 
@@ -155,55 +145,66 @@ export default function Bookshelf({ books, onSelectionChange, coverWidth: fixedW
     onSelectionChange?.({ id: sel?.id || null, face: sel?.face || null });
   }, [sel?.id, sel?.face]);
 
+  const openRow = sel ? slotById[sel.id]?.row : undefined;
+
   return (
     <div
       className={`bs-scroller ${sel ? 'has-open' : ''}`}
       ref={scrollerRef}
-      onScroll={syncOrigin}
       onClick={close}
-      style={{ height: stageH }}
+      onFocus={(e) => { focusedId.current = e.target.dataset.book ?? null; }}
+      onBlur={() => { focusedId.current = null; }}
+      style={{ height: totalH }}
     >
-      <div
-        className="bs-stage"
-        ref={stageRef}
-        style={{ width: stageW, height: stageH, perspective: `${PERSPECTIVE}px` }}
-      >
+      <div className="bs-measure" ref={measureRef} />
+      {rows.map((row, i) => (
         <div
-          className="bs-shelf"
-          style={{ left: padX - 24, top: padTop, width: totalWidth + 48, height: maxHeight }}
+          key={i}
+          className="bs-stage"
+          style={{
+            top: i * rowStep,
+            width: viewW,
+            height: padTop + maxHeight + PLANK,
+            perspective: `${PERSPECTIVE}px`,
+            perspectiveOrigin: `50% ${padTop + maxHeight * 0.45}px`,
+            // la fila del libro abierto va encima, y sigue encima mientras el libro vuelve a su sitio
+            zIndex: openRow === i ? rows.length : i,
+            transition: sel ? 'none' : 'z-index 0s 1.8s',
+          }}
         >
-          <div className="bs-wall" style={{ transform: `translateZ(${-depth / 2}px)` }} />
-          <div
-            className="bs-plank-top"
-            style={{ height: depth, top: maxHeight, transform: `translateZ(${-depth / 2}px) rotateX(90deg)` }}
-          />
-          <div className="bs-plank-front" style={{ top: maxHeight, height: plank, transform: `translateZ(${depth / 2}px)` }} />
+          <div className="bs-shelf" style={{ left: shelfX, top: padTop, width: shelfW, height: maxHeight }}>
+            <div className="bs-wall" style={{ transform: `translateZ(${-depth / 2}px)` }} />
+            <div
+              className="bs-plank-top"
+              style={{ height: depth, top: maxHeight, transform: `translateZ(${-depth / 2}px) rotateX(90deg)` }}
+            />
+            <div className="bs-plank-front" style={{ top: maxHeight, height: PLANK, transform: `translateZ(${depth / 2}px)` }} />
 
-          <div className="bs-row" style={{ left: 24, width: totalWidth, height: maxHeight }}>
-            {withAspect.map((book) => {
-              const slot = slotById[book.id];
-              const target = sel?.id === book.id ? sel.face : 'shelf';
-              return (
-                <Book3D
-                  key={book.id}
-                  book={book}
-                  info={infos[book.id]}
-                  slot={{ ...slot, x: slot.x, height: slot.height }}
-                  coverWidth={coverWidth}
-                  target={target}
-                  dx={sel?.id === book.id ? sel.dx : 0}
-                  lift={lift}
-                  pullZ={pullZ}
-                  frontZ={frontZ}
-                  openZ={openZ}
-                  onActivate={activate}
-                  reducedMotion={reducedMotion}
-                />
-              );
-            })}
+            <div className="bs-row" style={{ left: ROW_PAD, width: shelfW - ROW_PAD * 2, height: maxHeight }}>
+              {row.map((slot) => {
+                const open = sel?.id === slot.id;
+                return (
+                  <Book3D
+                    key={slot.id}
+                    book={bookById[slot.id]}
+                    info={infos[slot.id]}
+                    slot={slot}
+                    coverWidth={coverWidth}
+                    target={open ? sel.face : 'shelf'}
+                    dx={open ? dxFor(slot) : 0}
+                    lift={lift}
+                    pullZ={pullZ}
+                    frontZ={frontZ}
+                    openZ={openZ}
+                    onActivate={activate}
+                    reducedMotion={reducedMotion}
+                  />
+                );
+              })}
+            </div>
           </div>
         </div>
-      </div>
+      ))}
     </div>
   );
 }
