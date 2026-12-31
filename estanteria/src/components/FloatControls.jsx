@@ -1,4 +1,4 @@
-// Menú flotante de la estantería: buscar, filtros, categorías, orden y menú (apariencia, idioma, agregar).
+// Menú flotante de la estantería: filtros, categorías, orden y menú (apariencia, idioma, agregar).
 import { FORMATS, READ_STATUS } from '../bookshelf/index.js';
 import { categoryHue, fold, SEARCH_FIELDS, SORTS } from '../search.js';
 import { useI18n, LANGS } from '../i18n.jsx';
@@ -30,7 +30,7 @@ export const Icon = {
 const SORT_ICON = { estante: Icon.shelf, titulo: Icon.az, autor: Icon.person, paginas: Icon.pages, estado: Icon.bookmark };
 
 export default function FloatControls({
-  hasBooks, canEdit, onAdd, onSearch, account,
+  hasBooks, canEdit, onAdd, account,
   scope, setScope, fFormat, setFFormat, fStatus, setFStatus,
   cats, setCats, toggleCat, sort, setSort,
   shownCats, catCounts, counts, visibleCount, anyActive,
@@ -44,7 +44,6 @@ export default function FloatControls({
   const items = [];
   if (hasBooks) {
     items.push(
-      { key: 'buscar', label: t('float.search'), icon: Icon.search, onClick: onSearch },
       {
         key: 'filtros', label: t('float.filters'), icon: Icon.filters, dot: filtersOn > 0,
         panel: (close) => (

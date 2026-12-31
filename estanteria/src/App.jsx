@@ -121,6 +121,13 @@ export default function App() {
     }
   }, [isCloud, usingApi]);
 
+  // «Guardado» se apaga solo; el error queda visible.
+  useEffect(() => {
+    if (save !== 'guardado') return undefined;
+    const timer = setTimeout(() => setSave((s) => (s === 'guardado' ? '' : s)), 2000);
+    return () => clearTimeout(timer);
+  }, [save]);
+
   const update = useCallback((id, patch, { debounce = false } = {}) => {
     if (isCloud) setOverrides((o) => ({ ...o, [id]: { ...o[id], ...patch } }));
     else setBooks((list) => list.map((b) => (b.id === id ? { ...b, ...patch } : b)));
@@ -191,12 +198,6 @@ export default function App() {
   if (fStatus !== 'todos') activeChips.push({ k: 'status', label: t(`status.${fStatus}`), dot: READ_STATUS[fStatus]?.color, clear: () => setFStatus('todos') });
   for (const c of cats) activeChips.push({ k: `cat-${c}`, label: cat(c), dot: `hsl(${categoryHue(c)} 55% 62%)`, clear: () => setCats((cur) => cur.filter((x) => fold(x) !== fold(c))) });
   if (sort !== 'estante') activeChips.push({ k: 'sort', label: `${t('filters.order')}: ${t(`sortShort.${sort}`)}`, clear: () => setSort('estante') });
-  const focusSearch = () => {
-    const input = document.querySelector('.search input');
-    if (!input) return;
-    input.closest('.filters')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    input.focus({ preventScroll: true });
-  };
   const toggleCat = (c) => setCats((cur) => (cur.some((x) => fold(x) === fold(c)) ? cur.filter((x) => fold(x) !== fold(c)) : [...cur, c]));
   const showBook = (id) => {
     document.querySelector('.shelf-wrap')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -310,10 +311,9 @@ export default function App() {
           )}
       </section>
 
-      {books?.length ? <Legend /> : null}
-
-      <section className="caption" aria-live="polite">
-        <div className="steps" role="group" aria-label={t('steps.label')}>
+      {books?.length ? (
+        // Vistas del libro justo bajo el estante, para no tener que bajar al panel en el celular.
+        <div className="steps steps-bar" role="group" aria-label={t('steps.label')}>
           {STEPS.map((st) => (
             <button
               key={st.label} type="button"
@@ -324,6 +324,9 @@ export default function App() {
             >{t(st.label)}</button>
           ))}
         </div>
+      ) : null}
+
+      <section className="caption" aria-live="polite">
         {book ? (
           <>
             <h2>{book.title}</h2>
@@ -351,6 +354,8 @@ export default function App() {
         {error && SOURCE !== 'api' ? <p className="err">{t('panel.apiError', { e: error })}</p> : null}
       </section>
 
+      {books?.length ? <Legend /> : null}
+
       <AddBookSheet
         open={sheetOpen}
         onClose={() => setSheetOpen(false)}
@@ -364,7 +369,7 @@ export default function App() {
 
       {mode !== 'connecting' ? (
         <FloatControls
-          hasBooks={!!books?.length} canEdit={canEdit} onAdd={() => setSheetOpen(true)} onSearch={focusSearch}
+          hasBooks={!!books?.length} canEdit={canEdit} onAdd={() => setSheetOpen(true)}
           scope={scope} setScope={setScope} fFormat={fFormat} setFFormat={setFFormat} fStatus={fStatus} setFStatus={setFStatus}
           cats={cats} setCats={setCats} toggleCat={toggleCat} sort={sort} setSort={setSort}
           shownCats={shownCats} catCounts={catCounts} counts={counts} visibleCount={visible.length} anyActive={anyActive}
