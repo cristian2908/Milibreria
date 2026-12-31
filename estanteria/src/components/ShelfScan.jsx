@@ -125,10 +125,12 @@ export default function ShelfScan({ tabs, onSave, onDone, onCancel, source, toke
         {tabs}
         <p className="sheet-intro">{t('shelf.intro')}</p>
 
+        <div className="sheet-cols">
         <div className="shots shots-one">
           <PhotoTile label={t('shelf.photo')} required preview={photo?.preview} onPick={pick} onDropFile={loadFile}
             onClear={() => { abortRef.current?.abort(); setPhoto(null); setItems([]); setScan({ state: 'idle', msg: '' }); }} />
         </div>
+        <div className="sheet-col">
         <p className="photo-help">{t('shelf.help')}</p>
 
         <div className="scan">
@@ -141,6 +143,8 @@ export default function ShelfScan({ tabs, onSave, onDone, onCancel, source, toke
           <p className={`scan-msg is-${scan.state}`} aria-live="polite">
             {t(canScan === false ? 'shelf.needsAi' : scan.msg || (!photo ? 'shelf.first' : provider === 'lector' ? 'shelf.readyLocal' : 'shelf.ready'), { n: items.length })}
           </p>
+        </div>
+        </div>
         </div>
 
         {items.length ? (
