@@ -114,37 +114,124 @@ MARCAS = re.compile(
 RUIDO = re.compile(r"(editorial|edici[oó]n|novela|bestseller|best seller|millones|premio|pr[oó]logo|traducci|"
                    r"ejemplares|vendidos|autor de|autora de|isbn)", re.I)
 
+def _lado(p, q):
+    return ((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2) ** 0.5
+
+def en_renglones(trozos):
+    """El OCR parte un renglón en varios trozos («Cien» · «años»): se juntan los que están
+    a la misma altura y tienen un tamaño parecido, de izquierda a derecha."""
+    renglones = []
+    for t in sorted(trozos, key=lambda t: t["y"] + t["alto"] / 2):
+        centro = t["y"] + t["alto"] / 2
+        for r in renglones:
+            u = r[-1]
+            if (abs(centro - (u["y"] + u["alto"] / 2)) < 0.5 * min(t["alto"], u["alto"])
+                    and min(t["alto"], u["alto"]) >= 0.55 * max(t["alto"], u["alto"])):
+                r.append(t)
+                break
+        else:
+            renglones.append([t])
+    out = []
+    for r in renglones:
+        r.sort(key=lambda t: t["x"])
+        x, y = min(t["x"] for t in r), min(t["y"] for t in r)
+        out.append({"texto": " ".join(t["texto"] for t in r), "alto": max(t["alto"] for t in r),
+                    "ancho": max(t["x"] + t["ancho"] for t in r) - x, "x": x, "y": y,
+                    "confianza": min(t["confianza"] for t in r)})
+    return sorted(out, key=lambda l: l["y"])
+
 def leer_texto(img: Image.Image):
     chica = img.copy()
     chica.thumbnail((LADO_OCR, LADO_OCR))
     res, _ = ocr()(np.array(chica))
-    lineas = []
+    trozos = []
     for caja, texto, conf in res or []:
         t = limpiar(texto)
         conf = float(conf)
         if len(t) < 2 or conf < 0.5:
             continue
+        # alto de la letra: el lado de la caja, no su sombra vertical (con la foto torcida,
+        # un renglón largo parecería mucho más alto de lo que es)
+        alto = (_lado(caja[0], caja[3]) + _lado(caja[1], caja[2])) / 2
         ys = [p[1] for p in caja]
         xs = [p[0] for p in caja]
-        lineas.append({"texto": t, "alto": round(max(ys) - min(ys)), "ancho": round(max(xs) - min(xs)),
-                       "y": round(min(ys)), "confianza": round(conf, 2)})
-    return sorted(lineas, key=lambda l: l["y"])
+        trozos.append({"texto": t, "alto": round(alto), "ancho": round(max(xs) - min(xs)), "x": round(min(xs)),
+                       "y": round(sum(ys) / 4 - alto / 2), "confianza": round(conf, 2)})
+    return en_renglones(trozos)
+
+# Nombres de pila frecuentes en autores: distinguen «STEPHEN KING» del título cuando el
+# nombre está impreso más grande. Sin tildes, porque el lector no las reconoce.
+NOMBRES = set("""
+adam adolfo agatha agustin alan albert alberto aldous alejandra alejandro alex alexander alexandre alfonso alfredo alice
+alvaro amy ana andrea andres andrew angela angeles anna anne anthony antoine anton antonio arthur arturo arundhati augusto
+barbara beatriz benito benjamin bernardo bill brandon brian camila camilo carl carla carlos carmen carolina cesar charles
+charlotte chris christopher clara claudia cormac cristina dan daniel daniela dante david deepak diana diego donna dolores
+douglas edgar eduardo elena elizabeth elvira emily emma emilio enrique eric erich ernest ernesto esther eva federico felipe
+fernanda fernando fiodor florencia francisco frank franz frederic friedrich gabriel gabriela george georges gerardo gioconda
+gonzalo graciela guillermo gustavo haruki hector helen henry herman hermann hernan horacio hugo ian ignacio irene isaac
+isabel italo jack jaime james jane javier jean jennifer jesus joan joanne joaquin joel john jonathan jordan jorge jose joseph
+juan juana jules julia julian julio karen karl katherine kate ken laura laurence leila leo leon leonardo lewis lisa louis
+luis luisa manuel marcel marcela marco marcos margaret maria mariana mario mark marta martin mary mateo matt matthew mauricio
+mempo michael michel miguel milan monica nicolas nora octavio oliver oscar pablo patricia patrick paul paula paulina paulo
+pedro peter philip pilar rafael ramon ray raymond ricardo richard robert roberto robin rodrigo roger rosa rosario salman
+samanta samuel santiago sara sarah sergio sigmund silvia simon simone sofia stefan stephen steve steven susan susana suzanne
+teresa thomas toni truman umberto ursula valeria vicente victor victoria viktor virginia vladimir walter william yuval
+""".split())
+PARTICULAS = {"de", "del", "la", "las", "los", "von", "van", "da", "di", "y", "e"}
+
+def _plano(t):
+    t = unicodedata.normalize("NFD", t)
+    return "".join(c for c in t if unicodedata.category(c) != "Mn").lower()
+
+def parece_nombre(texto):
+    """«Gabriel García Márquez», «J. K. Rowling»: 2 a 5 palabras sin cifras que empiezan por un
+    nombre de pila o una inicial. «Pedro Páramo» también lo parece: por eso solo decide si el
+    otro texto no lo parece."""
+    if re.search(r"\d", texto):
+        return False
+    crudas = texto.split()
+    palabras = re.findall(r"[a-zñ]+", _plano(texto))
+    if not 2 <= len(palabras) <= 6 or palabras[-1] in PARTICULAS:
+        return False
+    inicial = re.match(r"[A-Z]\.", crudas[0]) is not None
+    if palabras[0] not in NOMBRES and not inicial:
+        return False
+    # las partículas van en minúscula y antes de un apellido; «el», «un», «que»… no son de un nombre
+    return not any(p in {"el", "un", "una", "que", "en", "con", "al", "the", "of", "and"} for p in palabras)
+
+def en_bloques(renglones):
+    """Renglones seguidos, de tamaño parecido y sin mucho aire entre ellos, son un mismo texto."""
+    bloques = []
+    for l in renglones:
+        u = bloques[-1][-1] if bloques else None
+        if u and len(bloques[-1]) < 5:
+            chico, grande = sorted((l["alto"], u["alto"]))
+            if chico >= 0.6 * grande and l["y"] - (u["y"] + u["alto"]) < 0.9 * grande:
+                bloques[-1].append(l)
+                continue
+        bloques.append([l])
+    return [{"texto": " ".join(l["texto"] for l in b), "alto": max(l["alto"] for l in b)} for b in bloques]
 
 def adivinar_titulo(lineas):
-    """El título suele ser el texto más grande (sin contar el sello editorial);
-    lo más grande que le sigue, con pocas palabras, suele ser el autor."""
-    utiles = [l for l in lineas if not MARCAS.match(l["texto"]) and len(re.sub(r"\W", "", l["texto"])) >= 2]
-    if not utiles:
+    """El título suele ser el texto más grande (sin contar el sello editorial) y el autor,
+    un nombre de persona; si el nombre está más grande que el título, se cambian."""
+    utiles = [l for l in lineas if not MARCAS.match(l["texto"]) and not RUIDO.search(l["texto"])
+              and len(re.sub(r"\W", "", l["texto"])) >= 2]
+    bloques = sorted(en_bloques(utiles), key=lambda b: -b["alto"])
+    if not bloques:
         return None, None
-    por_tamano = sorted(utiles, key=lambda l: -l["alto"])
-    alto_max = por_tamano[0]["alto"]
-    titulo_lineas = sorted([l for l in utiles if l["alto"] >= 0.7 * alto_max and not RUIDO.search(l["texto"])],
-                           key=lambda l: l["y"])[:3]
-    resto = [l for l in por_tamano if l not in titulo_lineas]
-    autor = next((l["texto"] for l in resto if not RUIDO.search(l["texto"]) and not MARCAS.match(l["texto"])
-                  and 1 <= len(l["texto"].split()) <= 5 and not re.search(r"\d", l["texto"])), None)
-    titulo = " ".join(l["texto"] for l in titulo_lineas) or None
-    return titulo, autor
+    titulo = bloques[0]
+    if parece_nombre(titulo["texto"]):
+        # dos palabras con mayúscula («Lev Tolstói») pueden ser un autor que no está en la lista
+        otro = next((b for b in bloques[1:] if not parece_nombre(b["texto"]) and b["alto"] >= 0.35 * titulo["alto"]
+                     and not re.fullmatch(r"[^\W\d_][\w.'-]* [^\W\d_a-zà-ÿ][\w.'-]*", b["texto"])), None)
+        # «Pedro Páramo» con «Juan Rulfo» debajo: hay otro nombre, así que el grande es el título
+        if otro and not any(parece_nombre(b["texto"]) for b in bloques[1:]):
+            return otro["texto"], titulo["texto"]
+    resto = [b for b in bloques[1:] if not re.search(r"\d", b["texto"])]
+    autor = next((b for b in resto if parece_nombre(b["texto"])), None) or \
+        next((b for b in resto if 1 <= len(b["texto"].split()) <= 5), None)
+    return titulo["texto"], autor["texto"] if autor else None
 
 def cargar_imagen(datos: bytes) -> Image.Image:
     img = Image.open(io.BytesIO(datos))

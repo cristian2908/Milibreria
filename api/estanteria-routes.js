@@ -103,6 +103,7 @@ Reglas:
 - Cada caja cubre solo su lomo: las cajas de lomos vecinos no se superponen.`;
 
 // Copia de estanteria/src/scan/completar.js — mantener iguales
+const SIN_DATO = /^(null|undefined|n\/?a|none|unknown|desconocid[oa]|no (se ve|visible|legible|disponible)|sin (autor|t[íi]tulo))\.?$/i;
 const foldTxt = (x) => String(x ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function respaldadoPorTexto(desc, texto) {
   const palabras = (x) => foldTxt(x).match(/[a-zñ0-9]{4,}/g) || [];
@@ -144,8 +145,13 @@ function completarDesdeTexto(r) {
   out.isbn = isbnValido(out.isbn) || isbnsEnTexto(texto)[0] || null;
   const pag = Number(out.paginas);
   out.paginas = pag >= 10 && pag <= 5000 ? Math.round(pag) : paginasEnTexto(texto);
+  // algunos modelos gratuitos responden con listas o con «desconocido» en vez de null
+  if (!out.autor && out.autores) out.autor = out.autores;
   for (const k of ['titulo', 'subtitulo', 'autor', 'editorial']) {
-    if (typeof out[k] === 'string') out[k] = out[k].replace(/\s+/g, ' ').trim() || null;
+    const v = Array.isArray(out[k]) ? out[k].filter((x) => typeof x === 'string').join(', ') : out[k];
+    const s = typeof v === 'string' || typeof v === 'number' ? String(v).replace(/\s+/g, ' ').trim() : '';
+    // «Desconocido» sí puede ser el título de un libro
+    out[k] = s && (!SIN_DATO.test(s) || (k === 'titulo' && /^(none|unknown|desconocid[oa])$/i.test(s))) ? s : null;
   }
   // el resumen solo se acepta si está en el texto de la contraportada (nunca inventado ni redactado)
   if (typeof out.descripcion === 'string' && out.descripcion.trim()) {
@@ -202,12 +208,15 @@ async function leerConOpenRouter(prompt, imgs, { maxTokens = 2000 } = {}) {
           reasoning: { effort: 'low', exclude: true },
           messages: [{ role: 'user', content }],
         }),
-        signal: AbortSignal.timeout(60000),
+        signal: AbortSignal.timeout(45000), // Nginx corta a los 120 s: deben caber dos modelos y el lector
       });
       if (r.status === 429) {
-        // límite de modelos gratuitos (por minuto o por día): otro modelo :free no lo evita
-        console.error('openrouter 429:', (await r.text()).slice(0, 200));
-        throw new ErrorLectura('Se alcanzó el límite gratuito de OpenRouter', 429, 'rate_limited');
+        console.error('openrouter 429:', modelo, (await r.text()).slice(0, 300));
+        ultimo = new ErrorLectura('Se alcanzó el límite gratuito de OpenRouter', 429, 'rate_limited');
+        // Con X-RateLimit-Limit el límite es de la cuenta (por minuto o por día) y otro modelo
+        // gratuito no lo evita. Sin ella, está saturado el proveedor de ESE modelo: se prueba el siguiente.
+        if (r.headers.get('x-ratelimit-limit')) throw Object.assign(ultimo, { deLaCuenta: true });
+        continue;
       }
       if (!r.ok) { ultimo = new ErrorLectura(`OpenRouter ${r.status}`, r.status, 'fallo'); console.error('openrouter:', modelo, r.status, (await r.text()).slice(0, 200)); continue; }
       const data = await r.json();
@@ -225,7 +234,7 @@ async function leerConOpenRouter(prompt, imgs, { maxTokens = 2000 } = {}) {
       if (data.choices?.[0]?.finish_reason === 'length') console.error('openrouter:', modelo, 'respuesta cortada; se usó lo completo');
       return { datos, proveedor: 'openrouter', modelo: data.model || modelo };
     } catch (e) {
-      if (e.codigo === 'rate_limited') throw e;
+      if (e.deLaCuenta) throw e;
       ultimo = e; console.error('openrouter:', modelo, e.message);
     }
   }
@@ -428,7 +437,9 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
 
   // ── Leer datos de las fotos ──────────────────────────────────────────
   // 1) Lector local (LECTOR_URL): código de barras/ISBN impreso + catálogo abierto. Gratis.
-  // 2) IA (OpenRouter gratis y/o Claude), si hay clave: cuando el lector no encontró nada.
+  //    Basta si dio con el libro (ISBN en el catálogo, o título y autor impresos que coinciden).
+  // 2) IA (OpenRouter gratis y/o Claude), si hay clave: lee mejor que el lector un título suelto.
+  //    Si la IA falla o llegó a su límite, se devuelve lo que alcanzó a leer el lector.
   app.post('/api/libros/analizar', auth, soloEditores, limiteLecturaMin, limiteLecturaDia, big, async (req, res) => {
     const lista = proveedores();
     const conLector = !!lectorUrl();
@@ -439,14 +450,15 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
     if (!front) return res.status(400).json({ error: lomos ? 'Falta la foto del estante' : 'Falta la foto de la portada' });
 
 
+    let delLector = null;
+    const responderLector = (extra = {}) => {
+      registrar(req, 'lectura_fotos', { detalle: { proveedor: 'lector', metodo: delLector._metodo || null, isbn: !!delLector.isbn } });
+      return res.json({ ...delLector, ...extra, _proveedor: 'lector' });
+    };
     if (!lomos && conLector) {
       try {
-        const r = await leerConLector({ front, back });
-        // con ISBN o con libros del catálogo para elegir, basta; si solo hay texto suelto, la IA (si hay) lo intenta
-        if (r && (r.isbn || r.candidatos?.length || !lista.length)) {
-          registrar(req, 'lectura_fotos', { detalle: { proveedor: 'lector', metodo: r._metodo || null, isbn: !!r.isbn } });
-          return res.json({ ...r, _proveedor: 'lector' });
-        }
+        delLector = await leerConLector({ front, back });
+        if (delLector && (delLector.confianza === 'alta' || !lista.length)) return responderLector();
       } catch (e) {
         console.error('analizar lector:', e.message);
       }
@@ -493,8 +505,12 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
     for (const leer of lista) {
       try {
         const { datos, proveedor, modelo } = await leer(prompt, imgs);
+        const leido = completarDesdeTexto(datos);
+        if (!leido.titulo) throw new ErrorLectura('La IA no encontró el título', 502, 'fallo');
+        // el ISBN del código de barras es exacto; la IA puede equivocar un dígito
+        if (delLector?.isbn) leido.isbn = delLector.isbn;
         registrar(req, 'lectura_fotos', { detalle: { proveedor } });
-        return res.json({ ...completarDesdeTexto(datos), _proveedor: proveedor, _modelo: modelo });
+        return res.json({ ...leido, _proveedor: proveedor, _modelo: modelo });
       } catch (e) {
         ultimo = e;
         console.error('analizar:', e.message);
@@ -502,6 +518,7 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
     }
     // Al navegador solo va un mensaje general; el detalle del proveedor queda en el registro
     const limitado = ultimo?.codigo === 'rate_limited';
+    if (delLector) return responderLector({ _ia: limitado ? 'rate_limited' : 'fallo' });
     res.status(limitado ? 429 : 502).json({
       error: limitado ? 'Se alcanzó el límite de lecturas; intenta más tarde' : 'No se pudieron leer las fotos',
       codigo: limitado ? 'rate_limited' : 'fallo',

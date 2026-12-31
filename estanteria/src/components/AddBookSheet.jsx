@@ -37,6 +37,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
   const [canShelf, setCanShelf] = useState(null);
   const [candidatos, setCandidatos] = useState([]); // libros del catálogo que coinciden con el texto leído
   const [readText, setReadText] = useState('');
+  const autoRef = useRef({}); // lo que llenó la lectura: { campo: valor }; lo escrito a mano no entra
   const [saving, setSaving] = useState(false);
   const [suggested, setSuggested] = useState([]);
   const [err, setErr] = useState('');
@@ -79,6 +80,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
     abortRef.current?.abort();
     isbnAbortRef.current?.abort();
     setIsbnLook({ state: 'idle', msg: '', source: '' }); setCatalogCover(null);
+    autoRef.current = {};
     setForm(EMPTY); setFront(null); setBack(null); setUseCrop(true);
     setScan({ state: 'idle', msg: '' }); setErr(''); setSaving(false); setSuggested([]); setReadText(''); setCandidatos([]);
   };
@@ -100,11 +102,30 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
       const img = await fileToImage(file);
       const setter = which === 'front' ? setFront : setBack;
       setter({ img, box: null, quad: null, crop: 'buscando' });
+      if (which === 'front') olvidarLectura();
       if (scan.state === 'done') setScan({ state: 'idle', msg: '' });
       autoCrop(img).then((r) => setter((p) => (p && p.img === img ? { ...p, quad: r.quad, crop: r.crop } : p)));
     } catch {
       setPhotoErr('sheet.cantOpen');
     }
+  };
+
+  /** Portada nueva: se quitan los datos que llenó la lectura anterior y no se cambiaron a mano. */
+  const olvidarLectura = () => {
+    const auto = autoRef.current;
+    autoRef.current = {};
+    abortRef.current?.abort();
+    isbnAbortRef.current?.abort();
+    setForm((f) => ({ ...f, ...Object.fromEntries(Object.keys(auto).filter((k) => f[k] === auto[k]).map((k) => [k, EMPTY[k]])) }));
+    setCandidatos([]); setReadText(''); setSuggested([]); setCatalogCover(null);
+    setIsbnLook({ state: 'idle', msg: '', source: '' });
+  };
+
+  /** Pone valores leídos en el formulario y recuerda cuáles fueron. */
+  const llenar = (campos) => {
+    const v = Object.fromEntries(Object.entries(campos).filter(([, x]) => x));
+    Object.assign(autoRef.current, v);
+    setForm((f) => ({ ...f, ...v }));
   };
 
   // Busca el libro en la foto con OpenCV (no bloquea: si falla, se usa la foto completa)
@@ -155,20 +176,18 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
       // la caja de la IA solo se usa si OpenCV no encontró el libro
       setFront((p) => p && (p.quad ? p : { ...p, box: normalizeBox(r.recorte_portada) }));
       setBack((p) => p && (p.quad ? p : { ...p, box: normalizeBox(r.recorte_contraportada) }));
-      setForm((f) => ({
-        ...f,
-        title: r.titulo || f.title,
-        author: r.autor || f.author,
-        pages: r.paginas ? String(r.paginas) : f.pages,
-        description: r.descripcion || f.description,
-        isbn: r.isbn || f.isbn,
-        publisher: r.editorial || f.publisher,
-        categories: f.categories.length ? f.categories : sugg,
-      }));
+      llenar({
+        title: r.titulo, author: r.autor, pages: r.paginas ? String(r.paginas) : '',
+        description: r.descripcion, isbn: r.isbn, publisher: r.editorial,
+      });
+      if (sugg.length && !form.categories.length) llenar({ categories: sugg });
       const low = r.confianza === 'baja';
       const lista = Array.isArray(r.candidatos) ? r.candidatos.filter((c) => c && c.titulo).slice(0, 5) : [];
       setCandidatos(lista);
-      const msg = r._descripcion_descartada ? 'sheet.descDiscarded'
+      const msg = !r.titulo && !r.isbn ? 'sheet.readEmpty'
+        : r._ia ? (r._ia === 'rate_limited' ? 'sheet.readIaLimit' : 'sheet.readIaFail')
+        : r.titulo && !r.autor ? 'sheet.readNoAuthor'
+        : r._descripcion_descartada ? 'sheet.descDiscarded'
         : lista.length ? 'sheet.pickCandidate'
         : r._proveedor === 'lector' && r.isbn && !low ? 'sheet.readIsbn'
         : low ? 'sheet.readLow' : 'sheet.readDone';
@@ -189,7 +208,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
   /** El usuario eligió uno de los libros del catálogo: su título y autor reemplazan lo leído. */
   const elegirCandidato = (c) => {
     setCandidatos([]);
-    setForm((f) => ({ ...f, title: c.titulo || f.title, author: c.autor || f.author, isbn: c.isbn || f.isbn }));
+    llenar({ title: c.titulo, author: c.autor, isbn: c.isbn });
     setScan({ state: 'done', msg: 'sheet.readDone' });
     if (c.isbn && canLookup) searchIsbn(c.isbn, { auto: true });
   };
@@ -210,7 +229,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
       const filled = [];
       setForm((f) => {
         const next = { ...f, isbn: f.isbn.trim() || isbn };
-        const put = (k, v, name) => { if (v && !String(f[k] || '').trim()) { next[k] = String(v); filled.push(name); } };
+        const put = (k, v, name) => { if (v && !String(f[k] || '').trim()) { next[k] = String(v); autoRef.current[k] = next[k]; filled.push(name); } };
         put('title', r.subtitulo && r.titulo ? `${r.titulo}: ${r.subtitulo}` : r.titulo, 'title');
         put('author', r.autor, 'author');
         put('pages', r.paginas, 'pages');

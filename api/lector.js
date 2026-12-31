@@ -6,7 +6,8 @@
 //
 // Orden: contraportada (código de barras o ISBN impreso) → portada. Con ISBN, los datos
 // salen del catálogo; sin ISBN, se devuelven el título y autor leídos y hasta 5 libros
-// del catálogo que coinciden, para que el usuario elija. Nada se inventa.
+// del catálogo que coinciden, para que el usuario elija. Si el título y el autor de uno de
+// ellos están impresos en la portada, se usan esos (bien escritos, con tildes). Nada se inventa.
 
 const { buscarIsbnGuardado, buscarPorTexto, sinTildes } = require('./catalogo');
 
@@ -51,11 +52,11 @@ async function leerConLector({ front, back }, { env = process.env, fetchImpl = f
   if (isbn) {
     let cat = null;
     try { cat = await buscarIsbnGuardado(isbn, { fetchImpl }); } catch (e) { console.error('lector catálogo:', e.message); }
-    if (cat?.encontrado) {
+    if (cat?.encontrado && cat.titulo) {
       return {
         titulo: cat.subtitulo && cat.titulo ? `${cat.titulo}: ${cat.subtitulo}` : cat.titulo,
-        autor: cat.autor, editorial: cat.editorial, isbn, paginas: cat.paginas,
-        descripcion: null, categorias: [], confianza: 'alta', texto_visible: texto, // la descripción la completa la búsqueda por ISBN de la app
+        autor: cat.autor || limpio(leido?.autor, 120), editorial: cat.editorial, isbn, paginas: cat.paginas,
+        descripcion: null, categorias: [], confianza: cat.autor ? 'alta' : 'media', texto_visible: texto, // la descripción la completa la búsqueda por ISBN de la app
         _metodo: metodo, _fuente: cat.fuente,
       };
     }
@@ -70,10 +71,35 @@ async function leerConLector({ front, back }, { env = process.env, fetchImpl = f
   if (!titulo) return null;
   let candidatos = [];
   try { candidatos = await buscarPorTexto(titulo, autor, { fetchImpl }); } catch (e) { console.error('lector búsqueda:', e.message); }
+  const impreso = coincidirPortada((leido.lineas || []).join(' '), candidatos);
   return {
-    titulo, autor, isbn: null, categorias: [], confianza: 'baja', texto_visible: texto,
+    titulo: impreso?.titulo || titulo, autor: impreso?.autor || autor,
+    // sin ISBN aunque haya coincidencia: la misma obra tiene muchas ediciones, la elige el usuario
+    isbn: null, categorias: [], confianza: impreso ? 'alta' : 'baja', texto_visible: texto,
     candidatos, _metodo: 'texto', _fuente: candidatos.length ? 'Open Library' : null,
   };
+}
+
+/**
+ * ¿Alguno de los libros del catálogo está de verdad impreso en la portada? Deben aparecer el
+ * título (sin subtítulo) y el apellido de un autor, sin contar tildes ni espacios (el OCR los
+ * pierde). Entre varios gana el título más largo: «Cien años de soledad» y no «Cien años».
+ */
+function coincidirPortada(texto, candidatos) {
+  const n = plano(texto);
+  let mejor = null;
+  for (const c of candidatos) {
+    const titulo = String(c.titulo || '').split(':')[0].trim(), t = plano(titulo);
+    if (t.length < 4 || !n.includes(t)) continue;
+    // el apellido se busca fuera del título: «Stephen King», de otro autor King, no cuenta
+    const resto = n.replace(t, ' ');
+    const conAutor = String(c.autor || '').split(/,\s*/).some((a) => {
+      const ap = plano(a.split(/\s+/).pop());
+      return ap.length >= 4 && resto.includes(ap);
+    });
+    if (conAutor && (!mejor || t.length > mejor.largo)) mejor = { titulo, autor: c.autor, largo: t.length };
+  }
+  return mejor && { titulo: mejor.titulo, autor: mejor.autor };
 }
 
 // ── Foto del estante: varios lomos ──────────────────────────────────────
@@ -166,4 +192,4 @@ async function lectorDisponible(env = process.env, fetchImpl = fetch) {
   } catch { return false; }
 }
 
-module.exports = { leerConLector, leerLomosConLector, lectorDisponible, lectorUrl, coincidir };
+module.exports = { leerConLector, leerLomosConLector, lectorDisponible, lectorUrl, coincidir, coincidirPortada };

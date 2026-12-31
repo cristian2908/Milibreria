@@ -23,5 +23,9 @@ del libro los trae la API desde el catálogo abierto con el ISBN o el título le
 Medido con fotos reales de libros: código de barras ~0,1 s y ~110 MB; texto 0,5–2,5 s; estante de
 12 lomos ~2,5 s (los 12 leídos); pico de ~410 MB. Atiende una foto a la vez. Basado en «lector-libros» (zxing-cpp + RapidOCR).
 
+Título y autor: el título es el bloque de texto más grande; si ese bloque es un nombre de persona
+(`NOMBRES` en `app.py`) y hay otro texto que no lo es, se cambian. Es una suposición: la API la confirma
+con el catálogo y, si no coincide y hay clave de IA, lee la portada con IA.
+
 Limitación: el modelo de texto no reconoce tildes ni la ñ y a veces pega palabras; por eso, sin
 ISBN, el usuario elige el libro entre los que ofrece el catálogo.
