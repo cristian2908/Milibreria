@@ -14,7 +14,7 @@ module.exports = function usuariosRoutes(app, pool, auth, { actividad, correo } 
   const { repo, verificarToken, requiereRol } = auth;
   const registrar = actividad?.registrar || (() => Promise.resolve());
   const soloAdmin = [verificarToken, requiereRol('admin'), limitador(60, 10 * 60 * 1000), express.json({ limit: '10kb' })];
-  const idValido = (v) => (/^\d{1,10}$/.test(String(v)) ? Number(v) : null);
+  const idValido = (v) => (/^\d{1,10}$/.test(String(v)) && Number(v) <= 2147483647 ? Number(v) : null); // tope de INTEGER
   const nombreLimpio = (v) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 80) : undefined);
   const limpioCorreo = (c) => (typeof c === 'string' ? c.trim().toLowerCase() : c);
   const error500 = (res, que, e) => { console.error(`${que}:`, e.message); res.status(500).json({ error: 'Error del servidor' }); };
@@ -33,8 +33,8 @@ module.exports = function usuariosRoutes(app, pool, auth, { actividad, correo } 
     const debil = contrasenaDebil(contrasena, { usuario, correo: email || '' });
     if (debil) return res.status(400).json({ error: debil, codigo: 'datos' });
     try {
-      if (await repo.porNombre(usuario)) return res.status(409).json({ error: 'Ya existe un usuario con ese nombre', codigo: 'existe' });
-      if (email && (await repo.porCorreo(email))) return res.status(409).json({ error: 'Ese correo ya está en otra cuenta', codigo: 'correo_existe' });
+      if (await repo.duenoDeCorreo(usuario)) return res.status(409).json({ error: 'Ya existe un usuario con ese nombre', codigo: 'existe' });
+      if (email && (await repo.duenoDeCorreo(email))) return res.status(409).json({ error: 'Ese correo ya está en otra cuenta', codigo: 'correo_existe' });
       const u = await repo.crear({ usuario, nombre: nombreLimpio(nombre), rol, hash: await bcrypt.hash(contrasena, COSTO_BCRYPT) });
       await repo.guardarCuenta(u.id, { estado: 'activo', ...(email ? { correo: email, correo_verificado: false } : {}) });
       registrar(req, 'usuario_creado', { objeto: 'usuario', objetoId: u.id, detalle: { usuario: u.usuario, rol } });
@@ -68,8 +68,8 @@ module.exports = function usuariosRoutes(app, pool, auth, { actividad, correo } 
         return res.status(409).json({ error: 'Debe quedar al menos un administrador', codigo: 'ultimo_admin' });
       }
       if (email && email !== actual.correo) {
-        const otro = await repo.porCorreo(email);
-        if (otro && String(otro.id) !== String(id)) return res.status(409).json({ error: 'Ese correo ya está en otra cuenta', codigo: 'correo_existe' });
+        const otros = [await repo.porCorreo(email), await repo.porNombre(email)];
+        if (otros.some((o) => o && String(o.id) !== String(id))) return res.status(409).json({ error: 'Ese correo ya está en otra cuenta', codigo: 'correo_existe' });
       }
       await repo.cambiar(id, {
         nombre: nombreLimpio(nombre),

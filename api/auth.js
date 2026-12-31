@@ -32,13 +32,15 @@ function repoUsuarios(pool, cfg) {
 
   return {
     aRol,
-    /** Por nombre de usuario o por correo (sin distinguir mayúsculas). */
+    /** Por nombre de usuario o por correo (sin distinguir mayúsculas). El usuario manda sobre el correo:
+     *  nadie puede dejar a otro sin entrar poniendo como correo el usuario ajeno. */
     async porLogin(login) {
       const { rows } = await pool.query(
-        `SELECT ${cols}, u.${q.hash}::text AS hash FROM ${desde}
-         WHERE lower(u.${q.login}::text) = lower($1) OR lower(c.correo) = lower($1) LIMIT 2`, [login]
+        `SELECT ${cols}, u.${q.hash}::text AS hash, lower(u.${q.login}::text) = lower($1) AS por_usuario FROM ${desde}
+         WHERE lower(u.${q.login}::text) = lower($1) OR lower(c.correo) = lower($1)
+         ORDER BY por_usuario DESC LIMIT 2`, [login]
       );
-      if (rows.length !== 1) return null; // dos cuentas con el mismo login en distinto caso: no se adivina
+      if (!rows.length || (rows[1] && rows[0].por_usuario === rows[1].por_usuario)) return null; // dos cuentas con el mismo login en distinto caso: no se adivina
       return { ...fila(rows[0]), hash: rows[0].hash };
     },
     async porNombre(login) {
@@ -48,6 +50,10 @@ function repoUsuarios(pool, cfg) {
     async porCorreo(correo) {
       const { rows } = await pool.query(`SELECT ${cols} FROM ${desde} WHERE lower(c.correo) = lower($1) LIMIT 1`, [correo]);
       return fila(rows[0]);
+    },
+    /** ¿De quién es este correo? También cuenta si es el nombre de usuario de alguien. */
+    async duenoDeCorreo(correo) {
+      return (await this.porCorreo(correo)) || (await this.porNombre(correo));
     },
     async porId(id, db = pool) {
       const { rows } = await db.query(`SELECT ${cols} FROM ${desde} WHERE u.${q.id} = $1`, [id]);
@@ -176,6 +182,10 @@ function contadorFallos(max, ventanaMs) {
       l.push(ahora);
       m.set(k, l);
       if (m.size > 5000) for (const [c, v] of m) if (!v.some((t) => ahora - t < ventanaMs)) m.delete(c);
+      return () => { // deshace este intento (resultó correcto)
+        const actual = m.get(k) || [], i = actual.indexOf(ahora);
+        if (i >= 0) m.set(k, actual.filter((_, j) => j !== i));
+      };
     },
   };
 }
@@ -233,7 +243,11 @@ function crearAuth(pool, cfg, { actividad } = {}) {
       [contadorFallos(10, 15 * 60 * 1000), (req, login) => login && `cuenta:${login.toLowerCase()}`],
     ];
     const esperar = (req, login) => Math.max(0, ...reglas.map(([c, k]) => (k(req, login) ? c.bloqueado(k(req, login)) : 0)));
-    const fallar = (req, login) => reglas.forEach(([c, k]) => k(req, login) && c.fallo(k(req, login)));
+    // El intento se anota ANTES de comparar (si no, muchos a la vez pasan el límite); si era correcto, se borra.
+    const anotar = (req, login) => {
+      const deshacer = reglas.map(([c, k]) => c.fallo(k(req, login)));
+      return () => deshacer.forEach((f) => f());
+    };
     const demasiados = (res, s) => res.set('Retry-After', String(s)).status(429)
       .json({ error: 'Demasiados intentos; espera un momento antes de volver a intentar', codigo: 'rate_limited' });
 
@@ -248,18 +262,19 @@ function crearAuth(pool, cfg, { actividad } = {}) {
       const login = usuario.trim().slice(0, 120);
       const s = esperar(req, login);
       if (s) return demasiados(res, s);
+      const noContar = anotar(req, login);
       try {
         const u = await repo.porLogin(login);
         const hash = esBcrypt(u?.hash) ? u.hash : HASH_RELLENO;
         const ok = await bcrypt.compare(contrasena, hash);
         if (u && !esBcrypt(u.hash)) console.warn(`login: el usuario ${u.id} no tiene la contraseña en bcrypt; no puede entrar`);
         if (!u || !ok || hash === HASH_RELLENO) {
-          fallar(req, login);
           // del intento solo se anota a quién (si existe): lo escrito puede ser una contraseña
           registrar(req, 'ingreso_fallido', { usuario: u || null, detalle: { cuenta_existe: !!u } });
           // mismo mensaje si el usuario no existe o la contraseña está mal
           return res.status(401).json({ error: 'Usuario o contraseña incorrectos', codigo: 'credenciales' });
         }
+        noContar();
         // la contraseña es correcta: recién ahora se dice si la cuenta espera aprobación
         if (u.estado === 'pendiente') {
           registrar(req, 'ingreso_pendiente', { usuario: u });
@@ -277,6 +292,7 @@ function crearAuth(pool, cfg, { actividad } = {}) {
         registrar(req, 'ingreso', { usuario: u });
         res.json({ token: firmar(u), usuario: publico(u) });
       } catch (e) {
+        noContar();
         console.error('login:', e.message);
         res.status(500).json({ error: 'Error del servidor' });
       }

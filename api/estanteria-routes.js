@@ -394,7 +394,7 @@ function limpiarLibro(b, { parcial = false } = {}) {
   return v;
 }
 
-module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, puedeEditar = (req) => req.user?.rol !== 'lector', actividad } = {}) {
+module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, puedeEditar = (req) => req.user?.rol !== 'lector', actividad, fotos } = {}) {
   const registrar = actividad?.registrar || (() => Promise.resolve());
   if (!auth) throw new Error('estanteria-routes: falta el middleware auth');
   // El cuerpo se lee DESPUÉS de verificar el token: nadie sin sesión puede mandar 12 MB.
@@ -412,8 +412,12 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
     const img = parseDataUrl(req.body?.imagen);
     if (!img) return res.status(400).json({ error: 'Imagen inválida (JPEG/PNG/WebP, máx. 4 MB)' });
     try {
+      if (fotos && !(await fotos.cabe(req.user.id, img.buf.length))) {
+        return res.status(413).json({ error: 'Llegaste al tope de espacio para fotos; borra libros que ya no quieras o avisa al administrador', codigo: 'sin_espacio' });
+      }
       await fs.mkdir(PORTADAS_DIR, { recursive: true });
       const name = `${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}.${img.ext}`;
+      await fotos?.anotar(name, req.user.id, img.buf.length); // antes de escribir: así nunca queda un archivo sin anotar
       await fs.writeFile(path.join(PORTADAS_DIR, name), img.buf);
       res.status(201).json({ url: `${PORTADAS_URL}/${name}` });
     } catch (e) {

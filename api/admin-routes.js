@@ -49,13 +49,13 @@ const fechaValida = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(
 const entero = (v, min, max, def) => { const n = Number(v); return Number.isInteger(n) && n >= min && n <= max ? n : def; };
 const sinComodines = (t) => t.replace(/[\\%_]/g, (c) => `\\${c}`);
 
-module.exports = function adminRoutes(app, pool, { auth, cfg, actividad, ajustes, correo }) {
+module.exports = function adminRoutes(app, pool, { auth, cfg, actividad, ajustes, correo, fotos }) {
   const { repo, verificarToken, requiereRol } = auth;
   const registrar = actividad.registrar;
   const q = cfg.usuarios.q;
   const soloAdmin = [verificarToken, requiereRol('admin'), limitador(300, 10 * 60 * 1000)];
   const conJson = express.json({ limit: '1mb' });
-  const idValido = (v) => (/^\d{1,10}$/.test(String(v)) ? Number(v) : null);
+  const idValido = (v) => (/^\d{1,10}$/.test(String(v)) && Number(v) <= 2147483647 ? Number(v) : null); // tope de INTEGER
   const error500 = (res, que, e) => { console.error(`${que}:`, e.message); res.status(500).json({ error: 'Error del servidor' }); };
   const conDueno = `FROM libros l LEFT JOIN ${q.tabla} u ON u.${q.id} = l.usuario_id`;
   const dueno = `COALESCE(u.${q.login}::text, '(cuenta borrada)') AS dueno`;
@@ -120,8 +120,9 @@ module.exports = function adminRoutes(app, pool, { auth, cfg, actividad, ajustes
     const id = idValido(req.params.id);
     if (!id) return res.status(404).json({ error: 'No existe ese libro' });
     try {
-      const { rows } = await pool.query('DELETE FROM libros WHERE id = $1 RETURNING titulo, usuario_id', [id]);
+      const { rows } = await pool.query('DELETE FROM libros WHERE id = $1 RETURNING *', [id]);
       if (!rows[0]) return res.status(404).json({ error: 'No existe ese libro' });
+      await fotos?.borrarDeLibro(rows[0]);
       registrar(req, 'admin_libro_borrado', { objeto: 'libro', objetoId: id, detalle: { titulo: rows[0].titulo, dueno_id: rows[0].usuario_id } });
       res.json({ ok: true });
     } catch (e) { error500(res, 'maestro borrar', e); }

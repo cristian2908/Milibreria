@@ -6,10 +6,10 @@ const { limpiarLibro, limitador } = require('./estanteria-routes');
 
 const sinDueno = ({ usuario_id, ...libro }) => libro;
 
-module.exports = function librosRoutes(app, pool, auth, { actividad } = {}) {
+module.exports = function librosRoutes(app, pool, auth, { actividad, fotos } = {}) {
   const { verificarToken, puedeEditar } = auth;
   const registrar = actividad?.registrar || (() => Promise.resolve());
-  const idValido = (v) => (/^\d{1,10}$/.test(String(v)) ? Number(v) : null);
+  const idValido = (v) => (/^\d{1,10}$/.test(String(v)) && Number(v) <= 2147483647 ? Number(v) : null); // tope de INTEGER
   const soloEditores = (req, res, next) =>
     puedeEditar(req) ? next() : res.status(403).json({ error: 'Tu rol solo permite ver', codigo: 'sin_permiso' });
   const limiteEditar = limitador(300, 10 * 60 * 1000);
@@ -73,8 +73,9 @@ module.exports = function librosRoutes(app, pool, auth, { actividad } = {}) {
     const id = idValido(req.params.id);
     if (!id) return res.status(404).json({ error: 'No existe ese libro' });
     try {
-      const { rows } = await pool.query('DELETE FROM libros WHERE id = $1 AND usuario_id = $2 RETURNING titulo', [id, req.user.id]);
+      const { rows } = await pool.query('DELETE FROM libros WHERE id = $1 AND usuario_id = $2 RETURNING *', [id, req.user.id]);
       if (!rows[0]) return res.status(404).json({ error: 'No existe ese libro' });
+      await fotos?.borrarDeLibro(rows[0]);
       registrar(req, 'libro_borrado', { objeto: 'libro', objetoId: id, detalle: { titulo: rows[0].titulo } });
       res.json({ ok: true });
     } catch (e) {

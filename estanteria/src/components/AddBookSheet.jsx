@@ -10,6 +10,7 @@ import { lookupIsbn } from '../api/libros.js';
 import { isbnValido } from '../scan/completar.js';
 import { PUBLIC_URL, IN_CLAUDE, OPENCV_URLS } from '../config.js';
 import { useI18n } from '../i18n.jsx';
+import { useDialogo } from '../useDialogo.js';
 
 const EMPTY = {
   title: '', author: '', pages: '', format: 'fisico', readStatus: 'pendiente',
@@ -44,6 +45,8 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
   const [catalogCover, setCatalogCover] = useState(null); // { dataUrl, aspect } del catálogo, si no hay foto
   const canLookup = source === 'api';
   const titleRef = useRef(null);
+  const caja = useRef(null);
+  useDialogo(caja, open);
 
   useEffect(() => { scanInfo(source, token).then((i) => { setCanScan(i.available); setProvider(i.provider); setCanShelf(i.shelf); }); }, [source, token]);
 
@@ -287,7 +290,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" onClick={(e) => e.stopPropagation()}>
+      <div ref={caja} className="sheet" role="dialog" aria-modal="true" tabIndex={-1} aria-labelledby="sheet-title" onClick={(e) => e.stopPropagation()}>
       <form className="sheet-form" onSubmit={submit}>
         <header className="sheet-head">
           <h2 id="sheet-title">{t('sheet.title')}</h2>
