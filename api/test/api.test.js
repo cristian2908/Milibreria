@@ -604,7 +604,13 @@ test('cuentas: registro con aprobación, correo, recuperación, bloqueo, maestro
   await t.test('actividad: queda lo importante, sin contraseñas ni códigos, y solo la ve el admin', async () => {
     await api('POST', '/api/login', { body: { usuario: 'no-existe', contrasena: 'clave-secreta-xyz' } });
     assert.equal((await api('GET', '/api/admin/actividad', { token: tokMaria })).status, 403);
-    const a = await api('GET', '/api/admin/actividad?por=200', { token: admin });
+    // la API responde sin esperar a que la actividad se guarde: se consulta hasta que aparezca (máx. 5 s)
+    const intentoAnonimo = (r) => r.json.actividad?.find((x) => x.accion === 'ingreso_fallido' && x.usuario_id === null);
+    let a = await api('GET', '/api/admin/actividad?por=200', { token: admin });
+    for (let i = 0; i < 50 && a.status === 200 && !intentoAnonimo(a); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      a = await api('GET', '/api/admin/actividad?por=200', { token: admin });
+    }
     assert.equal(a.status, 200);
     const acciones = new Set(a.json.actividad.map((x) => x.accion));
     for (const ac of ['registro', 'correo_verificado', 'ingreso', 'ingreso_pendiente', 'ingreso_fallido', 'usuario_aprobado',
@@ -612,7 +618,8 @@ test('cuentas: registro con aprobación, correo, recuperación, bloqueo, maestro
       'admin_libro_editado', 'admin_libro_borrado', 'exportar_libros', 'ajustes_cambiados']) assert.ok(acciones.has(ac), ac);
     const todo = JSON.stringify(a.json);
     for (const secreto of [CLAVE_ADMIN, MARIA.contrasena, 'puente-de-piedra-5', 'clave-secreta-xyz', 'no-existe']) assert.ok(!todo.includes(secreto), secreto);
-    const fallido = a.json.actividad.find((x) => x.accion === 'ingreso_fallido' && x.usuario_id === null);
+    const fallido = intentoAnonimo(a);
+    assert.ok(fallido, 'falta el ingreso fallido sin cuenta');
     assert.deepEqual(fallido.detalle, { cuenta_existe: false });
     const f = await api('GET', `/api/admin/actividad?accion=libro_creado&usuario=${idMaria}`, { token: admin });
     assert.equal(f.json.total, 2);
