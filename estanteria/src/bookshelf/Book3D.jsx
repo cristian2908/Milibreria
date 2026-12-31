@@ -138,6 +138,7 @@ function Book3D({ book, info, slot, coverWidth, target, dx, lift, pullZ, frontZ,
         role="button"
         tabIndex={0}
         className={`bs-book is-${phase}`}
+        data-book={book.id}
         aria-label={label}
         aria-pressed={phase !== 'rest'}
         onClick={(e) => { e.stopPropagation(); onActivate(book.id); }}

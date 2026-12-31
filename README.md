@@ -69,7 +69,7 @@ Cómo activarlas en el servidor: `COPIAS.md` («Sigue COPIAS.md» en Claude Code
 ```
 estanteria/                 Frontend React + Vite
   src/bookshelf/            ← componentes reutilizables
-    Bookshelf.jsx           estante: layout, selección única, centrado, Esc para cerrar
+    Bookshelf.jsx           estante en filas del ancho del cuadro, selección única, Esc para cerrar
     Book3D.jsx              libro de 5 caras + máquina de estados de la animación
     geometry.js             alto por relación de aspecto, grosor no lineal por páginas
     color.js                color del lomo desde la portada + texto legible (WCAG)
