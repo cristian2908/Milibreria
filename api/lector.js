@@ -9,7 +9,7 @@
 // del catálogo que coinciden, para que el usuario elija. Si el título y el autor de uno de
 // ellos están impresos en la portada, se usan esos (bien escritos, con tildes). Nada se inventa.
 
-const { buscarIsbnGuardado, buscarPorTexto, sinTildes } = require('./catalogo');
+const { buscarIsbnGuardado, buscarPorTexto, buscarPorAutor, sinTildes } = require('./catalogo');
 
 const TIMEOUT_MS = 30000;
 
@@ -71,7 +71,11 @@ async function leerConLector({ front, back }, { env = process.env, fetchImpl = f
   if (!titulo) return null;
   let candidatos = [];
   try { candidatos = await buscarPorTexto(titulo, autor, { fetchImpl }); } catch (e) { console.error('lector búsqueda:', e.message); }
-  const impreso = coincidirPortada((leido.lineas || []).join(' '), candidatos);
+  const impresas = (leido.lineas || []).join(' ');
+  let impreso = coincidirPortada(impresas, candidatos);
+  if (!impreso && autor) {
+    try { impreso = coincidirPortada(impresas, await buscarPorAutor(autor, { fetchImpl })); } catch (e) { console.error('lector autor:', e.message); }
+  }
   return {
     titulo: impreso?.titulo || titulo, autor: impreso?.autor || autor,
     // sin ISBN aunque haya coincidencia: la misma obra tiene muchas ediciones, la elige el usuario

@@ -192,4 +192,26 @@ async function buscarPorTexto(titulo, autor, { fetchImpl = fetch, libre = false 
   });
 }
 
-module.exports = { buscarIsbn, buscarIsbnGuardado, buscarPorTexto, aIsbn13, sinTildes, CACHE_MS, _cache: cache };
+/**
+ * Obras de un autor, con el título de su edición en español si la hay. Sirve cuando el OCR
+ * pegó las palabras del título («ELCOMETA HALLEY») y buscarlo no da nada: el nombre del autor
+ * se lee mejor, y el título se compara después sin espacios (lector.js, coincidirPortada).
+ */
+async function buscarPorAutor(autor, { fetchImpl = fetch } = {}) {
+  const a = (txt(autor, 80) || '').replace(/["\\:]/g, ' ').trim();
+  if (a.split(/\s+/).length < 2) return [];
+  return enCache(`autor:${sinTildes(a)}`, async () => {
+    const q = new URLSearchParams({ q: `author:"${a}" language:spa`, lang: 'es', limit: '100', fields: 'title,author_name,first_publish_year,cover_i,editions,editions.title,editions.language' });
+    const data = await pedirJson(`https://openlibrary.org/search.json?${q}`, fetchImpl);
+    return (Array.isArray(data?.docs) ? data.docs : []).flatMap((d) => {
+      const titulos = [...(d.editions?.docs || []).map((e) => e?.title), d.title].map((t) => txt(t, 200)).filter(Boolean);
+      return [...new Set(titulos)].map((titulo) => ({
+        titulo, autor: txt((d.author_name || []).slice(0, 3).join(', '), 200),
+        anio: Number.isInteger(d.first_publish_year) ? d.first_publish_year : null, isbn: null,
+        portadaUrl: d.cover_i ? `https://covers.openlibrary.org/b/id/${Number(d.cover_i)}-M.jpg` : null,
+      }));
+    });
+  });
+}
+
+module.exports = { buscarPorAutor, buscarIsbn, buscarIsbnGuardado, buscarPorTexto, aIsbn13, sinTildes, CACHE_MS, _cache: cache };
