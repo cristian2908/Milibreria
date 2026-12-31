@@ -225,7 +225,7 @@ def en_bloques(renglones):
             previo = " ".join(x["texto"] for x in bloques[-1])
             # el autor y el título no se mezclan aunque estén juntos y del mismo tamaño
             falta_apellido = len(l["texto"].split()) == 1 and (
-                _plano(previo) in NOMBRES or (parece_nombre(previo) and len(previo.split()[-1].rstrip(".")) == 1))
+                _plano(previo) in NOMBRES or (parece_nombre(previo) and len(separar_nombre(previo).split()[-1].rstrip(".")) == 1))
             if not falta_apellido and parece_nombre(previo) != parece_nombre(l["texto"]):
                 bloques.append([l])
                 continue

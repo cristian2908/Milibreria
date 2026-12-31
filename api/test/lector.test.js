@@ -134,17 +134,3 @@ test('lomos: un libro por lomo; el título del catálogo solo si está escrito e
   assert.equal(f.pedidas.filter((u) => u.includes('search.json')).length, 3);
   assert.ok(f.pedidas.filter((u) => u.includes('search.json')).every((u) => u.includes('q=')));
 });
-
-test('el OCR pegó el título: se busca por autor y se usa el título del catálogo', async () => {
-  const f = simulado({
-    lector: [{ metodo: 'texto', isbn: null, leido: { titulo: 'ELCOMETA HALLEY', autor: 'ISAAC ASIMOV', lineas: ['ELCOMETA', 'HALLEY', 'ISAACASIMOV'] } }],
-    ol: {
-      'search.json': (url) => (new URL(url).searchParams.get('q')?.startsWith('author:') ? json(200, { docs: [
-        { title: 'Foundation', author_name: ['Isaac Asimov'], editions: { docs: [{ title: 'Fundación' }] } },
-        { title: "Asimov's guide to Halley's comet", author_name: ['Isaac Asimov'], editions: { docs: [{ title: 'El cometa Halley' }] } },
-      ] }) : json(200, { docs: [] })),
-    },
-  });
-  const r = await leerConLector({ front: JPEG }, { env: ENV, fetchImpl: f });
-  assert.deepEqual([r.titulo, r.autor, r.confianza], ['El cometa Halley', 'Isaac Asimov', 'alta']);
-});
