@@ -64,7 +64,7 @@ async function servidor(pool, envExtra = {}, { correo, envApp = {} } = {}) {
     try { json = JSON.parse(texto); } catch {}
     return { status: r.status, json, texto, h: r.headers };
   };
-  return { cfg, api, cerrar: () => new Promise((r) => s.close(r)) };
+  return { cfg, api, app, cerrar: () => new Promise((r) => s.close(r)) };
 }
 
 const opciones = { skip: !ADMIN_URL && 'falta TEST_PG_ADMIN_URL' };
@@ -251,6 +251,75 @@ test('login: 5 intentos por minuto por IP', opciones, async (t) => {
   assert.deepEqual(estados, [401, 401, 401, 401, 401, 429]);
 });
 
+test('login: muchos intentos a la vez no pasan el límite', opciones, async (t) => {
+  const db = await baseTemporal();
+  t.after(() => db.borrar());
+  const { api, cerrar } = await servidor(db.pool);
+  t.after(cerrar);
+  const r = await Promise.all(Array.from({ length: 15 }, () => api('POST', '/api/login', { body: { usuario: 'x', contrasena: 'y-y-y-y-y-y' } })));
+  assert.equal(r.filter((x) => x.status === 401).length, 5);
+  assert.equal(r.filter((x) => x.status === 429).length, 10);
+});
+
+test('login: entrar bien no gasta intentos', opciones, async (t) => {
+  const db = await baseTemporal();
+  t.after(() => db.borrar());
+  const { cfg, api, cerrar } = await servidor(db.pool);
+  t.after(cerrar);
+  await repoUsuarios(db.pool, cfg).crear({ usuario: 'ana', rol: 'editor', hash: await bcrypt.hash(CLAVES.ana, 4) });
+  for (let i = 0; i < 8; i++) assert.equal((await api('POST', '/api/login', { body: { usuario: 'ana', contrasena: CLAVES.ana } })).status, 200);
+});
+
+test('restablecer contraseña: la respuesta no dice si el correo tiene cuenta', opciones, async (t) => {
+  const db = await baseTemporal();
+  t.after(() => db.borrar());
+  const { cfg, api, cerrar } = await servidor(db.pool);
+  t.after(cerrar);
+  const repo = repoUsuarios(db.pool, cfg);
+  const u = await repo.crear({ usuario: 'maria', rol: 'editor', hash: await bcrypt.hash(CLAVES.ana, 4) });
+  await repo.guardarCuenta(u.id, { correo: 'maria@correo.co', estado: 'activo' });
+  for (const nueva of ['corta', 'clave-de-maria-77', 'puente-de-piedra-5']) {
+    const [si, no] = await Promise.all(['maria@correo.co', 'marta@correo.co'].map((correo) =>
+      api('POST', '/api/clave/restablecer', { body: { correo, codigo: '000000', nueva } })));
+    assert.equal(si.status, 400);
+    if (nueva !== 'clave-de-maria-77') assert.deepEqual(si.json, no.json);
+    else assert.equal(si.json.codigo, 'datos'); // contiene el correo que escribió la persona: no revela nada
+  }
+});
+
+test('fotos: se borran con el libro si nadie más las usa, hay tope y se limpian las sueltas', opciones, async (t) => {
+  const db = await baseTemporal();
+  t.after(() => db.borrar());
+  const { cfg, api, app, cerrar } = await servidor(db.pool, {}, { envApp: { FOTOS_MB_POR_USUARIO: '1' } });
+  t.after(cerrar);
+  await repoUsuarios(db.pool, cfg).crear({ usuario: 'ana', rol: 'editor', hash: await bcrypt.hash(CLAVES.ana, 4) });
+  const token = (await api('POST', '/api/login', { body: { usuario: 'ana', contrasena: CLAVES.ana } })).json.token;
+  const subir = (bytes) => {
+    const b = Buffer.alloc(bytes); b.set([0xff, 0xd8, 0xff]);
+    return api('POST', '/api/portadas', { token, body: { imagen: `data:image/jpeg;base64,${b.toString('base64')}` } });
+  };
+  const hay = (url) => fs.existsSync(path.join(process.env.PORTADAS_DIR, path.basename(url)));
+  const url = (await subir(400 * 1024)).json.url;
+  const libro = async () => (await api('POST', '/api/libros', { token, body: { titulo: 'Con foto', portada_url: url } })).json.id;
+  const [a, b] = [await libro(), await libro()];
+  await api('DELETE', `/api/libros/${a}`, { token });
+  assert.ok(hay(url)); // el otro libro la usa
+  await api('DELETE', `/api/libros/${b}`, { token });
+  assert.ok(!hay(url));
+  const u1 = (await subir(600 * 1024)).json.url;
+  const lleno = await subir(600 * 1024);
+  assert.equal(lleno.status, 413); assert.equal(lleno.json.codigo, 'sin_espacio');
+  // limpieza diaria: solo las anotadas hace más de un día y sin libro
+  await app.locals.fotos.limpiar();
+  assert.ok(hay(u1));
+  await db.pool.query("UPDATE fotos SET creado_en = now() - interval '2 days'");
+  const vieja = path.join(process.env.PORTADAS_DIR, 'anterior.jpg');
+  fs.writeFileSync(vieja, 'x'); // foto de antes de la tabla: no se toca
+  await app.locals.fotos.limpiar();
+  assert.ok(!hay(u1)); assert.ok(fs.existsSync(vieja));
+  assert.equal((await api('GET', '/api/libros/9999999999', { token })).status, 404);
+});
+
 test('servidor existente: tabla de usuarios propia, roles con otro nombre y hashes viejos', opciones, async (t) => {
   const db = await baseTemporal();
   t.after(() => db.borrar());
@@ -398,6 +467,28 @@ test('cuentas: registro con aprobación, correo, recuperación, bloqueo, maestro
     assert.equal(await repo.porNombre('otra_maria'), null);
     assert.ok(enviados.slice(antes).some((m) => m.para === 'maria@correo.co' && /intentó crear una cuenta/.test(m.subject || m.asunto)));
     assert.equal((await api('POST', '/api/registro', { body: { ...MARIA, correo: 'nueva@correo.co' } })).status, 409);
+  });
+
+  await t.test('nadie bloquea ni suplanta a otro con su correo o su usuario', async () => {
+    const clave = 'lampara-verde-88';
+    await repo.crear({ usuario: 'dueno@correo.co', rol: 'editor', hash: await bcrypt.hash(clave, 4) });
+    const entra = () => api('POST', '/api/login', { body: { usuario: 'dueno@correo.co', contrasena: clave } });
+    const r = await api('POST', '/api/registro', { body: { ...MARIA, usuario: 'intruso', correo: 'dueno@correo.co' } });
+    assert.equal(r.status, 201); assert.deepEqual(r.json, { ok: true, verificar: true });
+    assert.equal(await repo.porNombre('intruso'), null);
+    // usuario con forma de correo ajeno: misma respuesta exista o no
+    for (const usuario of ['maria@correo.co', 'nadie-aqui@correo.co']) {
+      const x = await api('POST', '/api/registro', { body: { ...MARIA, usuario, correo: 'nueva@correo.co' } });
+      assert.equal(x.status, 400);
+    }
+    assert.equal((await api('POST', '/api/usuarios', { token: admin, body: { usuario: 'maria@correo.co', rol: 'editor', contrasena: clave } })).status, 409);
+    assert.equal((await api('POST', '/api/usuarios', { token: admin, body: { usuario: 'otra', correo: 'dueno@correo.co', rol: 'editor', contrasena: clave } })).status, 409);
+    // aunque ya hubiera un choque en la base, el usuario manda
+    const m = await repo.porNombre('maria');
+    await repo.guardarCuenta(m.id, { correo: 'dueno@correo.co' });
+    assert.equal((await entra()).status, 200);
+    await repo.guardarCuenta(m.id, { correo: 'maria@correo.co' });
+    await repo.borrar((await repo.porNombre('dueno@correo.co')).id);
   });
 
   await t.test('el admin aprueba (y solo el admin); la persona entra', async () => {

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from 'react';
 import { useI18n } from '../i18n.jsx';
+import { useDialogo } from '../useDialogo.js';
 
 /** Hoja inferior (mismo estilo que «Agregar libro»): Esc o tocar afuera la cierran y el foco vuelve. */
 export default function Hoja({ titulo, onClose, children, pie, onSubmit, className = '' }) {
@@ -9,13 +10,11 @@ export default function Hoja({ titulo, onClose, children, pie, onSubmit, classNa
   const cerrar = useRef(onClose);
   cerrar.current = onClose;
 
+  useDialogo(caja);
   useEffect(() => {
-    const previo = document.activeElement;
-    const primero = caja.current?.querySelector('input, select, button:not(.icon-btn), textarea');
-    (primero || caja.current)?.focus();
     const tecla = (e) => { if (e.key === 'Escape') { e.stopPropagation(); cerrar.current(); } };
     document.addEventListener('keydown', tecla);
-    return () => { document.removeEventListener('keydown', tecla); previo?.focus?.(); };
+    return () => { document.removeEventListener('keydown', tecla); };
   }, []);
 
   // <form> no admite role="dialog": el diálogo es un <div>; si hay formulario, va adentro

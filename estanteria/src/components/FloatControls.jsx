@@ -134,22 +134,22 @@ export default function FloatControls({
         </FloatSection>
         {canEdit ? (
           <div className="fl-list fl-sep">
-            <FloatItem className="fl-accent" icon={Icon.plus} onClick={() => { close(false); onAdd(); }}>{t('float.add')}</FloatItem>
+            <FloatItem className="fl-accent" icon={Icon.plus} onClick={() => { close(); onAdd(); }}>{t('float.add')}</FloatItem>
           </div>
         ) : null}
         {account ? (
           <FloatSection title={t('account.title')}>
             <p className="fl-account"><span className="fl-account-name">{account.nombre}</span> · {t(`roles.${account.rol}`)}</p>
             <div className="fl-list">
-              <FloatItem icon={Icon.key} onClick={() => { close(false); account.onPassword(); }}>{t('account.password')}</FloatItem>
+              <FloatItem icon={Icon.key} onClick={() => { close(); account.onPassword(); }}>{t('account.password')}</FloatItem>
               {account.onUsers ? (
-                <FloatItem icon={Icon.users} onClick={() => { close(false); account.onUsers(); }}>{t('account.users')}</FloatItem>
+                <FloatItem icon={Icon.users} onClick={() => { close(); account.onUsers(); }}>{t('account.users')}</FloatItem>
               ) : null}
               {account.onMaster ? (
-                <FloatItem icon={Icon.master} onClick={() => { close(false); account.onMaster(); }}>{t('account.master')}</FloatItem>
+                <FloatItem icon={Icon.master} onClick={() => { close(); account.onMaster(); }}>{t('account.master')}</FloatItem>
               ) : null}
               {account.onActivity ? (
-                <FloatItem icon={Icon.activity} onClick={() => { close(false); account.onActivity(); }}>{t('account.activity')}</FloatItem>
+                <FloatItem icon={Icon.activity} onClick={() => { close(); account.onActivity(); }}>{t('account.activity')}</FloatItem>
               ) : null}
               <FloatItem icon={Icon.logout} onClick={() => { close(false); account.onLogout(); }}>{t('account.logout')}</FloatItem>
             </div>

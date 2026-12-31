@@ -50,8 +50,8 @@ module.exports = function registroRoutes(app, pool, { auth, correo, actividad, a
     return codigo;
   }
 
-  /** Revisa el código vigente; cada fallo suma un intento y el acierto lo gasta. */
-  async function comprobarCodigo(u, proposito, codigo) {
+  /** Revisa el código vigente; cada fallo suma un intento y el acierto lo gasta (salvo gastar: false). */
+  async function comprobarCodigo(u, proposito, codigo, { gastar = true } = {}) {
     if (!u || !/^\d{6}$/.test(String(codigo ?? ''))) return false;
     const cli = await pool.connect();
     try {
@@ -64,7 +64,7 @@ module.exports = function registroRoutes(app, pool, { auth, correo, actividad, a
       const c = rows[0];
       if (!c || c.intentos >= MAX_INTENTOS) { await cli.query('ROLLBACK'); return false; }
       const ok = crypto.timingSafeEqual(Buffer.from(c.huella, 'hex'), Buffer.from(huella(u.id, proposito, String(codigo)), 'hex'));
-      await cli.query(ok ? 'UPDATE codigos_correo SET usado_en = now() WHERE id = $1' : 'UPDATE codigos_correo SET intentos = intentos + 1 WHERE id = $1', [c.id]);
+      if (!ok || gastar) await cli.query(ok ? 'UPDATE codigos_correo SET usado_en = now() WHERE id = $1' : 'UPDATE codigos_correo SET intentos = intentos + 1 WHERE id = $1', [c.id]);
       await cli.query('COMMIT');
       return ok;
     } catch (e) {
@@ -125,15 +125,21 @@ module.exports = function registroRoutes(app, pool, { auth, correo, actividad, a
       if ((await repo.cuantosPendientes()) >= MAX_PENDIENTES) {
         return res.status(503).json({ error: 'Hay muchas solicitudes sin revisar; intenta más tarde', codigo: 'lleno' });
       }
-      if (await repo.porNombre(usuario)) return res.status(409).json({ error: 'Ese nombre de usuario ya está en uso', codigo: 'existe' });
+      // un usuario con forma de correo solo puede ser el propio: si no, serviría para suplantar o averiguar correos
+      if (usuario.includes('@') && usuario.toLowerCase() !== email) {
+        return res.status(400).json({ error: 'Si tu usuario es un correo, debe ser el mismo que escribiste abajo', codigo: 'datos' });
+      }
+      if (!usuario.includes('@') && (await repo.porNombre(usuario))) return res.status(409).json({ error: 'Ese nombre de usuario ya está en uso', codigo: 'existe' });
 
       // correo ya usado: misma respuesta que si todo saliera bien (no se revela quién tiene cuenta);
       // a la dueña del correo le llega un aviso
-      const ya = await repo.porCorreo(email);
+      // (el hash se calcula siempre antes, para que la respuesta tarde lo mismo)
+      const hash = await bcrypt.hash(b.contrasena, COSTO_BCRYPT);
+      const ya = await repo.duenoDeCorreo(email);
       if (ya) {
         if (correo.disponible) {
           enSegundoPlano(correo.enviar({
-            para: ya.correo, asunto: 'Alguien intentó crear una cuenta con tu correo',
+            para: email, asunto: 'Alguien intentó crear una cuenta con tu correo',
             texto: `Hola ${ya.nombre}:\n\nAlguien intentó crear una cuenta en Mi Biblioteca con este correo. Ya tienes una cuenta (usuario «${ya.usuario}»).\nSi olvidaste tu contraseña, usa «¿Olvidaste tu contraseña?» al entrar. Si no fuiste tú, ignora este mensaje.`,
           }), 'aviso correo en uso');
         }
@@ -142,7 +148,6 @@ module.exports = function registroRoutes(app, pool, { auth, correo, actividad, a
       }
 
       // usuario y cuenta se crean juntos: nunca existe un usuario sin su estado «pendiente»
-      const hash = await bcrypt.hash(b.contrasena, COSTO_BCRYPT);
       const cli = await pool.connect();
       let u;
       try {
@@ -240,11 +245,14 @@ module.exports = function registroRoutes(app, pool, { auth, correo, actividad, a
   app.post('/api/clave/restablecer', limiteRestablecer, json, async (req, res) => {
     const email = limpioCorreo(req.body?.correo);
     try {
-      const u = correoValido(email) ? await repo.porCorreo(email) : null;
-      if (!u || u.estado !== 'activo') return res.status(400).json({ error: MSJ_CODIGO, codigo: 'codigo' });
-      // la contraseña se revisa antes de gastar el código
-      const debil = contrasenaDebil(req.body?.nueva, { usuario: u.usuario, correo: u.correo || '' });
+      // Primero lo que no depende de la cuenta; después el código. Así nada dice si el correo existe.
+      const debil = contrasenaDebil(req.body?.nueva, { correo: email });
       if (debil) return res.status(400).json({ error: debil, codigo: 'datos' });
+      const u = correoValido(email) ? await repo.porCorreo(email) : null;
+      if (!u || u.estado !== 'activo' || !(await comprobarCodigo(u, 'restablecer', req.body?.codigo, { gastar: false }))) return res.status(400).json({ error: MSJ_CODIGO, codigo: 'codigo' });
+      // que no contenga el usuario: solo se le dice a quien trae el código correcto, y no lo gasta
+      const conUsuario = contrasenaDebil(req.body.nueva, { usuario: u.usuario });
+      if (conUsuario) return res.status(400).json({ error: conUsuario, codigo: 'datos' });
       if (!(await comprobarCodigo(u, 'restablecer', req.body?.codigo))) return res.status(400).json({ error: MSJ_CODIGO, codigo: 'codigo' });
       await repo.cambiar(u.id, { hash: await bcrypt.hash(req.body.nueva, COSTO_BCRYPT) });
       // el código llegó a ese correo: queda verificado. Las sesiones abiertas se cierran.

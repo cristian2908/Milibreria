@@ -126,7 +126,12 @@ export async function uploadImagen(dataUrl, token) {
     headers: { 'Content-Type': 'application/json', ...auth(token) },
     body: JSON.stringify({ imagen: dataUrl }),
   });
-  if (!res.ok) throw fallo(res, 'Subida');
+  if (!res.ok) {
+    const e = fallo(res, 'Subida');
+    const d = await res.json().catch(() => null);
+    if (d?.codigo === 'sin_espacio') e.message = d.error; // la API explica el tope de espacio
+    throw e;
+  }
   return (await res.json()).url;
 }
 
