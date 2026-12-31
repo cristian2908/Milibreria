@@ -1,6 +1,7 @@
 // Completa y valida los datos que devuelve el modelo usando el texto que leyó de las fotos.
 // Copia en CommonJS dentro de api/estanteria-routes.js (mantener iguales).
 
+const SIN_DATO = /^(null|undefined|n\/?a|none|unknown|desconocid[oa]|no (se ve|visible|legible|disponible)|sin (autor|t[íi]tulo))\.?$/i;
 const fold = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 /**
@@ -58,8 +59,13 @@ export function completarDesdeTexto(r) {
   out.isbn = isbnValido(out.isbn) || isbnsEnTexto(texto)[0] || null;
   const pag = Number(out.paginas);
   out.paginas = pag >= 10 && pag <= 5000 ? Math.round(pag) : paginasEnTexto(texto);
+  // algunos modelos gratuitos responden con listas o con «desconocido» en vez de null
+  if (!out.autor && out.autores) out.autor = out.autores;
   for (const k of ['titulo', 'subtitulo', 'autor', 'editorial']) {
-    if (typeof out[k] === 'string') out[k] = out[k].replace(/\s+/g, ' ').trim() || null;
+    const v = Array.isArray(out[k]) ? out[k].filter((x) => typeof x === 'string').join(', ') : out[k];
+    const s = typeof v === 'string' || typeof v === 'number' ? String(v).replace(/\s+/g, ' ').trim() : '';
+    // «Desconocido» sí puede ser el título de un libro
+    out[k] = s && (!SIN_DATO.test(s) || (k === 'titulo' && /^(none|unknown|desconocid[oa])$/i.test(s))) ? s : null;
   }
   // el resumen solo se acepta si está en el texto de la contraportada (nunca inventado ni redactado)
   if (typeof out.descripcion === 'string' && out.descripcion.trim()) {
