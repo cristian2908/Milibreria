@@ -2,9 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Book3D from './Book3D.jsx';
 import { useCoverInfos } from './useCoverInfo.js';
 import { layoutRows, clamp } from './geometry.js';
+import { BAJITA, useMedia } from '../useMedia.js';
 import './bookshelf.css';
 
-const PERSPECTIVE = 1100;
 const PLANK = 16; // canto de la tabla
 const ROW_PAD = 14; // aire entre el borde de la tabla y los libros
 const ROW_GAP = 64; // entre una tabla y los libros de la fila de abajo
@@ -40,6 +40,7 @@ export default function Bookshelf({ books, onSelectionChange, coverWidth: fixedW
   const [panelW, setPanelW] = useState(346); // ancho del cuadro de información
   const [sel, setSel] = useState(null); // { id, face }
   const reducedMotion = useReducedMotion();
+  const bajita = useMedia(BAJITA);
   const infos = useCoverInfos(books);
 
   useLayoutEffect(() => {
@@ -53,11 +54,14 @@ export default function Bookshelf({ books, onSelectionChange, coverWidth: fixedW
     return () => ro.disconnect();
   }, []);
 
-  // Ancho de portada según el tamaño del contenedor (móvil ↔ escritorio)
-  const coverWidth = fixedWidth || Math.round(clamp(viewW * 0.36, 118, 180));
+  // Ancho de portada según el contenedor: celular, computador y monitores grandes.
+  // En un celular acostado manda el alto: libros pequeños para que se vea la fila completa.
+  const coverWidth = fixedWidth || (bajita ? 100 : Math.round(clamp(viewW * 0.36, 118, Math.max(180, viewW * 0.145))));
   const depth = coverWidth + 22;
+  // En monitores grandes el punto de vista se aleja: así los libros de las orillas no se ven de lado
+  const perspective = Math.max(1100, viewW);
   // El canto de la tabla está más cerca y se ve más grande: se compensa para que calce con el cuadro
-  const shelfW = Math.round(panelW * (1 - depth / 2 / PERSPECTIVE));
+  const shelfW = Math.round(panelW * (1 - depth / 2 / perspective));
 
   const withAspect = useMemo(
     () => books.map((b) => ({ ...b, aspect: infos[b.id]?.aspect || b.aspect, spineAspect: infos[b.id]?.spineAspect || null })),
@@ -81,7 +85,7 @@ export default function Bookshelf({ books, onSelectionChange, coverWidth: fixedW
   const lift = Math.round(maxHeight * 0.2);
   // Abierto ocupa dos anchos: acercarlo solo hasta que la doble página quepa en pantalla
   const maxScale = (viewW * 0.94) / (coverWidth * 2);
-  const openZ = Math.round(clamp(PERSPECTIVE * (1 - 1 / Math.max(maxScale, 0.5)), -coverWidth, frontZ * 1.15));
+  const openZ = Math.round(clamp(perspective * (1 - 1 / Math.max(maxScale, 0.5)), -coverWidth, frontZ * 1.15));
 
   // Cuánto se corre cada libro para quedar centrado al abrirse
   const dxFor = (s) => Math.round(viewW / 2 - (shelfX + ROW_PAD + s.x + s.width / 2));
@@ -165,7 +169,7 @@ export default function Bookshelf({ books, onSelectionChange, coverWidth: fixedW
             top: i * rowStep,
             width: viewW,
             height: padTop + maxHeight + PLANK,
-            perspective: `${PERSPECTIVE}px`,
+            perspective: `${perspective}px`,
             perspectiveOrigin: `50% ${padTop + maxHeight * 0.45}px`,
             // la fila del libro abierto va encima, y sigue encima mientras el libro vuelve a su sitio
             zIndex: openRow === i ? rows.length : i,

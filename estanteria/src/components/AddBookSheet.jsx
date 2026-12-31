@@ -11,6 +11,7 @@ import { isbnValido } from '../scan/completar.js';
 import { PUBLIC_URL, IN_CLAUDE, OPENCV_URLS } from '../config.js';
 import { useI18n } from '../i18n.jsx';
 import { useDialogo } from '../useDialogo.js';
+import { TACTIL, useMedia } from '../useMedia.js';
 
 const EMPTY = {
   title: '', author: '', pages: '', format: 'fisico', readStatus: 'pendiente',
@@ -46,6 +47,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
   const canLookup = source === 'api';
   const titleRef = useRef(null);
   const caja = useRef(null);
+  const tactil = useMedia(TACTIL);
   useDialogo(caja, open);
 
   useEffect(() => { scanInfo(source, token).then((i) => { setCanScan(i.available); setProvider(i.provider); setCanShelf(i.shelf); }); }, [source, token]);
@@ -290,7 +292,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
-      <div ref={caja} className="sheet" role="dialog" aria-modal="true" tabIndex={-1} aria-labelledby="sheet-title" onClick={(e) => e.stopPropagation()}>
+      <div ref={caja} className="sheet sheet-add" role="dialog" aria-modal="true" tabIndex={-1} aria-labelledby="sheet-title" onClick={(e) => e.stopPropagation()}>
       <form className="sheet-form" onSubmit={submit}>
         <header className="sheet-head">
           <h2 id="sheet-title">{t('sheet.title')}</h2>
@@ -315,13 +317,15 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
             {t(photoMode ? 'sheet.introPhotos' : 'sheet.introManual')}
           </p>
 
+          <div className="sheet-cols">
+          <div className="sheet-col">
           <div className="shots">
             <PhotoTile label={t('sheet.front')} required={photoMode && !catalogCover} preview={frontShown} onPick={pick('front')} onDropFile={(f) => loadFile('front', f)} onClear={() => { setFront(null); setCatalogCover(null); }} />
             <PhotoTile label={t('sheet.back')} preview={preview.back} onPick={pick('back')} onDropFile={(f) => loadFile('back', f)} onClear={() => setBack(null)} />
           </div>
           {photoErr ? <p className="err" role="alert">{t(photoErr)}</p> : null}
           <p className="photo-help">
-            {t('sheet.photoHelp')}
+            {t(tactil ? 'sheet.photoHelpTouch' : 'sheet.photoHelp')}
             {IN_CLAUDE ? (
               <>{t('sheet.photoHelpApp1')}<a href={PUBLIC_URL} target="_blank" rel="noopener noreferrer">{t('sheet.photoHelpLink')}</a>{t('sheet.photoHelpApp2')}</>
             ) : null}
@@ -381,6 +385,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
               ) : null}
             </div>
           ) : null}
+          </div>
 
           <fieldset className="form" disabled={scan.state === 'reading'}>
             <label className="field">
@@ -440,6 +445,7 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
                 placeholder={t('sheet.fNotePh')} />
             </label>
           </fieldset>
+          </div>
           {err ? <p className="err" role="alert">{err}</p> : null}
         </div>
 
@@ -459,35 +465,54 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
 function PhotoTile({ label, required, preview, onPick, onDropFile, onClear }) {
   const { t } = useI18n();
   const [over, setOver] = useState(false);
+  const principal = useRef(null);
+  // Con `capture` se abre la cámara directo. En el computador no hace nada y la app de Claude
+  // bloquea la cámara sin avisar: ahí queda un solo botón y el sistema ofrece lo que tenga.
+  const camara = useMedia(TACTIL) && !IN_CLAUDE;
+  const accion = t(camara ? (preview ? 'sheet.retake' : 'sheet.takePhoto') : (preview ? 'sheet.changePhoto' : 'sheet.choosePhoto'));
   return (
-    <div className={`shot ${preview ? 'has' : ''} ${over ? 'over' : ''}`}
+    <div className={`shot ${preview ? 'has' : ''} ${over ? 'over' : ''}`} role="group" aria-label={label}
       onDragOver={(e) => { e.preventDefault(); setOver(true); }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => { e.preventDefault(); setOver(false); onDropFile(e.dataTransfer.files?.[0]); }}
     >
-      {/* Sin `capture`: el sistema ofrece Cámara y Galería. Con `capture` la app de Claude bloquea la cámara sin avisar. */}
+      <span className="shot-cap">{label}{required ? null : <small>{t('sheet.optional')}</small>}</span>
+      {/* La casilla también abre el selector; el teclado y los lectores de pantalla usan los botones */}
       <label className="shot-pick">
-        <input type="file" accept="image/*" onChange={onPick} aria-label={t('sheet.pickAria', { label })} />
+        <input type="file" accept="image/*" onChange={onPick} tabIndex={-1} aria-hidden="true" />
         {preview ? (
           <img src={preview.dataUrl} alt={t('sheet.selected', { label })} />
         ) : (
-          <span className="shot-empty">
-            <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.2-2h6.6L16.5 7h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z" fill="none" stroke="currentColor" strokeWidth="1.5" /><circle cx="12" cy="12.5" r="3.4" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
-            <span>{label}{required ? '' : t('sheet.optional')}</span>
-            <span className="shot-sub">{t('sheet.cameraOrGallery')}</span>
-          </span>
+          <span className="shot-empty"><CameraIcon size={36} /></span>
         )}
       </label>
-      <span className="shot-cap">
-        {label}
-        {preview ? <button type="button" className="link" onClick={onClear}>{t('sheet.remove')}</button> : (
-          <label className="link shot-cam">
-            <input type="file" accept="image/*" capture="environment" onChange={onPick} />
-            {t('sheet.directCamera')}
+      <div className="shot-actions">
+        <label className={`btn shot-btn ${preview ? 'btn-ghost' : required ? 'btn-primary' : 'btn-scan'}`}>
+          <input ref={principal} type="file" accept="image/*" capture={camara ? 'environment' : undefined} onChange={onPick}
+            aria-label={`${accion}: ${label}`} />
+          <CameraIcon size={20} />
+          {accion}
+        </label>
+        {preview ? (
+          <button type="button" className="btn btn-ghost shot-btn" aria-label={`${t('sheet.remove')}: ${label}`}
+            onClick={() => { onClear(); principal.current?.focus(); }}>
+            {t('sheet.remove')}
+          </button>
+        ) : camara ? (
+          <label className="btn btn-ghost shot-btn">
+            <input type="file" accept="image/*" onChange={onPick} aria-label={`${t('sheet.gallery')}: ${label}`} />
+            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4.5" width="16" height="15" rx="2" fill="none" stroke="currentColor" strokeWidth="1.7" /><path d="m4.5 16.5 4.5-4.5 4 4 2.5-2.5 4 4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /><circle cx="15" cy="9" r="1.4" fill="currentColor" /></svg>
+            {t('sheet.gallery')}
           </label>
-        )}
-      </span>
+        ) : null}
+      </div>
     </div>
+  );
+}
+
+function CameraIcon({ size }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.2-2h6.6L16.5 7h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z" fill="none" stroke="currentColor" strokeWidth="1.6" /><circle cx="12" cy="12.5" r="3.4" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>
   );
 }
 

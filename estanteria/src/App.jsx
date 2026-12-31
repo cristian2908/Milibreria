@@ -413,7 +413,7 @@ function BookEditor({ book, onChange, save, usingApi, isCloud, onDelete, categor
   const [delErr, setDelErr] = useState('');
   useEffect(() => { setConfirm(false); setDelErr(''); }, [book.id]);
   return (
-    <div className="editor">
+    <div className="editor editor-cols">
       <Segmented
         label={t('editor.format')} value={format}
         options={Object.keys(FORMATS).map((k) => [k, t(`format.${k}`)])}
