@@ -110,7 +110,8 @@ MARCAS = re.compile(
     r"seix barral|destino|espasa|ariel|rba|bbc|penguin|random house|vintage|taurus|sudamericana|"
     r"plaza\s*&?\s*jan[eé]s|ediciones b|emec[eé]|siruela|akal|c[aá]tedra|alianza|austral|debate|"
     r"grijalbo|lumen|norma|panamericana|santillana|sm|edhasa|minotauro|nova|timun mas|"
-    r"editorial.*|ediciones.*|colecci[oó]n.*|biblioteca.*)$", re.I)
+    r"editorial.*|ediciones.*|colecci[oó]n.*|biblioteca.*|\w+ editorial|universidad.*|"
+    r"muy|interesant\w*|muy interesant\w*)$", re.I)
 RUIDO = re.compile(r"(editorial|edici[oó]n|novela|bestseller|best seller|millones|premio|pr[oó]logo|traducci|"
                    r"ejemplares|vendidos|autor de|autora de|isbn)", re.I)
 
@@ -123,9 +124,9 @@ def en_renglones(trozos):
     renglones = []
     for t in sorted(trozos, key=lambda t: t["y"] + t["alto"] / 2):
         centro = t["y"] + t["alto"] / 2
-        for r in renglones:
+        for r in [] if MARCAS.match(t["texto"]) else renglones:  # el sello no se junta con el autor
             u = r[-1]
-            if (abs(centro - (u["y"] + u["alto"] / 2)) < 0.5 * min(t["alto"], u["alto"])
+            if (not MARCAS.match(u["texto"]) and abs(centro - (u["y"] + u["alto"] / 2)) < 0.5 * min(t["alto"], u["alto"])
                     and min(t["alto"], u["alto"]) >= 0.55 * max(t["alto"], u["alto"])):
                 r.append(t)
                 break
@@ -166,7 +167,7 @@ adam adolfo agatha agustin alan albert alberto aldous alejandra alejandro alex a
 alvaro amy ana andrea andres andrew angela angeles anna anne anthony antoine anton antonio arthur arturo arundhati augusto
 barbara beatriz benito benjamin bernardo bill brandon brian camila camilo carl carla carlos carmen carolina cesar charles
 charlotte chris christopher clara claudia cormac cristina dan daniel daniela dante david deepak diana diego donna dolores
-douglas edgar eduardo elena elizabeth elvira emily emma emilio enrique eric erich ernest ernesto esther eva federico felipe
+douglas edgar eduardo elena elizabeth elvira emily emma emilio enrique eric erich ernest ernesto erwin esther eva federico felipe
 fernanda fernando fiodor florencia francisco frank franz frederic friedrich gabriel gabriela george georges gerardo gioconda
 gonzalo graciela guillermo gustavo haruki hector helen henry herman hermann hernan horacio hugo ian ignacio irene isaac
 isabel italo jack jaime james jane javier jean jennifer jesus joan joanne joaquin joel john jonathan jordan jorge jose joseph
@@ -175,7 +176,7 @@ luis luisa manuel marcel marcela marco marcos margaret maria mariana mario mark 
 mempo michael michel miguel milan monica nicolas nora octavio oliver oscar pablo patricia patrick paul paula paulina paulo
 pedro peter philip pilar rafael ramon ray raymond ricardo richard robert roberto robin rodrigo roger rosa rosario salman
 samanta samuel santiago sara sarah sergio sigmund silvia simon simone sofia stefan stephen steve steven susan susana suzanne
-teresa thomas toni truman umberto ursula valeria vicente victor victoria viktor virginia vladimir walter william yuval
+teresa thomas tomas toni truman umberto ursula valeria vicente victor victoria viktor virginia vladimir walter william yuval
 """.split())
 PARTICULAS = {"de", "del", "la", "las", "los", "von", "van", "da", "di", "y", "e"}
 
@@ -183,12 +184,26 @@ def _plano(t):
     t = unicodedata.normalize("NFD", t)
     return "".join(c for c in t if unicodedata.category(c) != "Mn").lower()
 
+def separar_nombre(texto):
+    """Espacios que el OCR se come en los nombres: «ISAACASIMOV», «JOAQUINM FUSTER», «C.Patterson»."""
+    t = re.sub(r"([A-Z]\.)(?=[^\W\d_]{2})", r"\1 ", texto)      # C.Patterson
+    t = re.sub(r"^([A-Z][a-zà-ÿ]+)(?=[A-Z]\.? )", r"\1 ", t)   # JamesD. Watson
+    primera, _, resto = t.partition(" ")
+    p = _plano(primera)
+    if p.isalpha() and p not in NOMBRES:
+        nombre = max((n for n in NOMBRES if len(n) >= 5 and p.startswith(n)), key=len, default=None)
+        sobra = len(p) - len(nombre) if nombre else 0
+        if (sobra == 1 and primera[-1].isupper() and (resto or len(nombre) >= 6)) or (sobra >= 4 and not resto):
+            t = f"{primera[:len(nombre)]} {primera[len(nombre):]}" + (f" {resto}" if resto else "")
+    return t
+
 def parece_nombre(texto):
     """«Gabriel García Márquez», «J. K. Rowling»: 2 a 5 palabras sin cifras que empiezan por un
     nombre de pila o una inicial. «Pedro Páramo» también lo parece: por eso solo decide si el
     otro texto no lo parece."""
     if re.search(r"\d", texto):
         return False
+    texto = separar_nombre(texto)
     crudas = texto.split()
     palabras = re.findall(r"[a-zñ]+", _plano(texto))
     if not 2 <= len(palabras) <= 6 or palabras[-1] in PARTICULAS:
@@ -206,18 +221,41 @@ def en_bloques(renglones):
         u = bloques[-1][-1] if bloques else None
         if u and len(bloques[-1]) < 5:
             chico, grande = sorted((l["alto"], u["alto"]))
-            if chico >= 0.6 * grande and l["y"] - (u["y"] + u["alto"]) < 0.9 * grande:
+            # «STEPHEN» o «JOAQUÍN M.» se completan con el apellido del renglón de abajo
+            previo = " ".join(x["texto"] for x in bloques[-1])
+            # el autor y el título no se mezclan aunque estén juntos y del mismo tamaño
+            falta_apellido = len(l["texto"].split()) == 1 and (
+                _plano(previo) in NOMBRES or (parece_nombre(previo) and len(separar_nombre(previo).split()[-1].rstrip(".")) == 1))
+            if not falta_apellido and parece_nombre(previo) != parece_nombre(l["texto"]):
+                bloques.append([l])
+                continue
+            # «NEUROCIENCIA» / «Los cimientos cerebrales…»: de mayúsculas a minúsculas empieza el subtítulo
+            subtitulo = u["texto"].isupper() and re.match(r"[A-ZÀ-Þ][a-zà-ÿ]|[A-ZÀ-Þ] [a-z]", l["texto"])
+            if chico >= 0.6 * grande and not subtitulo and l["y"] - (u["y"] + u["alto"]) < 0.9 * grande:
                 bloques[-1].append(l)
                 continue
         bloques.append([l])
     return [{"texto": " ".join(l["texto"] for l in b), "alto": max(l["alto"] for l in b)} for b in bloques]
+
+def unir_nombre_partido(renglones):
+    """«STEPHEN» / título / «HAWKING»: el nombre y el apellido, del mismo tamaño, rodean al título."""
+    if any(parece_nombre(l["texto"]) for l in renglones):
+        return renglones
+    for i, l in enumerate(renglones):
+        if _plano(l["texto"]) not in NOMBRES:
+            continue
+        for otro in renglones[i + 2:i + 5]:
+            if len(otro["texto"].split()) == 1 and abs(otro["alto"] - l["alto"]) <= 0.15 * l["alto"]:
+                junto = {**l, "texto": f"{l['texto']} {otro['texto']}"}
+                return [junto if x is l else x for x in renglones if x is not otro]
+    return renglones
 
 def adivinar_titulo(lineas):
     """El título suele ser el texto más grande (sin contar el sello editorial) y el autor,
     un nombre de persona; si el nombre está más grande que el título, se cambian."""
     utiles = [l for l in lineas if not MARCAS.match(l["texto"]) and not RUIDO.search(l["texto"])
               and len(re.sub(r"\W", "", l["texto"])) >= 2]
-    bloques = sorted(en_bloques(utiles), key=lambda b: -b["alto"])
+    bloques = sorted(en_bloques(unir_nombre_partido(utiles)), key=lambda b: -b["alto"])
     if not bloques:
         return None, None
     titulo = bloques[0]
@@ -227,11 +265,11 @@ def adivinar_titulo(lineas):
                      and not re.fullmatch(r"[^\W\d_][\w.'-]* [^\W\d_a-zà-ÿ][\w.'-]*", b["texto"])), None)
         # «Pedro Páramo» con «Juan Rulfo» debajo: hay otro nombre, así que el grande es el título
         if otro and not any(parece_nombre(b["texto"]) for b in bloques[1:]):
-            return otro["texto"], titulo["texto"]
+            return otro["texto"], separar_nombre(titulo["texto"])
     resto = [b for b in bloques[1:] if not re.search(r"\d", b["texto"])]
     autor = next((b for b in resto if parece_nombre(b["texto"])), None) or \
         next((b for b in resto if 1 <= len(b["texto"].split()) <= 5), None)
-    return titulo["texto"], autor["texto"] if autor else None
+    return titulo["texto"], separar_nombre(autor["texto"]) if autor else None
 
 def cargar_imagen(datos: bytes) -> Image.Image:
     img = Image.open(io.BytesIO(datos))
