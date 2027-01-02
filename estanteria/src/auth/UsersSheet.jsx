@@ -98,6 +98,7 @@ export default function UsersSheet({ yo, onClose }) {
                 <span className="user-meta">
                   {u.estado === 'bloqueado' ? <span className="state-pill">{t('users.blocked')}</span> : null}
                   {u.correo ? <span>{t(u.correoVerificado ? 'users.emailOk' : 'users.emailUnverified')}</span> : null}
+                  {u.ciudad ? <span>{u.ciudad}</span> : null}
                   {u.ultimoAcceso ? <span>{t('users.lastSeen', { f: new Date(u.ultimoAcceso).toLocaleDateString() })}</span> : null}
                   {typeof u.libros === 'number' ? <span>{t('users.books', { n: u.libros })}</span> : null}
                 </span>
@@ -257,6 +258,7 @@ function Solicitud({ u, onListo, onError }) {
         <span className="user-login">{u.usuario} · {u.correo}</span>
         <span className="user-meta">
           <span>{t(u.correoVerificado ? 'users.emailOk' : 'users.emailUnverified')}</span>
+          {u.ciudad ? <span>{u.ciudad}</span> : null}
           {u.creadoEn ? <span>{t('users.requested', { f: new Date(u.creadoEn).toLocaleString() })}</span> : null}
         </span>
       </div>

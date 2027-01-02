@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bookshelf, FORMATS, READ_STATUS, normFormat, normStatus } from './bookshelf/index.js';
+import { Bookshelf, MoveShelf, FORMATS, READ_STATUS, normFormat, normStatus } from './bookshelf/index.js';
 import { buildDemoBooks } from './data/demoBooks.js';
 import {
   fetchLibros, updateLibro, createLibro, deleteLibro,
-  loadLocalEdits, saveLocalEdit, loadOwnBooks, saveOwnBooks,
+  loadLocalEdits, saveLocalEdit, loadOwnBooks, saveOwnBooks, saveOrden,
 } from './api/libros.js';
 import AddBookSheet from './components/AddBookSheet.jsx';
 import { connectCloud, subscribeBooks, updateBook, createBook, deleteBook, seedDemo, removeDemo, importLocal } from './store/cloud.js';
+import WishList, { WishSheet } from './components/WishList.jsx';
+import { CoverSheet } from './components/CoverField.jsx';
 import CategoryPicker from './components/CategoryPicker.jsx';
 import { allCategories, applyFilters, categoryHue, fold, SEARCH_FIELDS, SORTS } from './search.js';
 import { useI18n } from './i18n.jsx';
 import FloatControls from './components/FloatControls.jsx';
 import { useAuth } from './auth/AuthGate.jsx';
 import { getToken } from './auth/session.js';
+import PerfilSheet from './auth/PerfilSheet.jsx';
 import PasswordSheet from './auth/PasswordSheet.jsx';
 import UsersSheet from './auth/UsersSheet.jsx';
 import MaestroSheet from './auth/MaestroSheet.jsx';
@@ -27,16 +30,19 @@ const STEPS = [
   { key: 'back', label: 'steps.back' },
 ];
 
+/** Por el orden guardado a mano; los que no lo tienen (nuevos) quedan al final. */
+const byOrder = (list) => [...list].sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || 0);
+
 function demoBooks() {
   const edits = loadLocalEdits();
   const own = loadOwnBooks().map((b) => ({ ...b, own: true }));
-  return [...buildDemoBooks(), ...own].map((b) => ({ ...b, ...edits[b.id] }));
+  return byOrder([...buildDemoBooks(), ...own].map((b) => ({ ...b, ...edits[b.id] })));
 }
 
 export default function App() {
   const { t, cat } = useI18n();
   const auth = useAuth(); // null fuera del modo API
-  const [cuenta, setCuenta] = useState(null); // 'clave' | 'usuarios' | 'maestro' | 'actividad'
+  const [cuenta, setCuenta] = useState(null); // 'perfil' | 'clave' | 'usuarios' | 'maestro' | 'actividad'
   const [rawBooks, setBooks] = useState(null);
   const [mode, setMode] = useState(SOURCE === 'api' ? 'api' : 'connecting'); // connecting | cloud | api | local
   const cloudRef = useRef(null);
@@ -56,14 +62,22 @@ export default function App() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [reveal, setReveal] = useState(null);
   const [goto, setGoto] = useState(null);
+  const [view, setView] = useState('estante'); // estante | deseos
+  const [moving, setMoving] = useState(false); // modo «Mover libros»
+  const [wishOpen, setWishOpen] = useState(null); // 'nuevo' | deseo que se edita
+  const [gotWish, setGotWish] = useState(null); // último deseo que pasó a la estantería (para deshacer)
+  const [coverFor, setCoverFor] = useState(null); // libro sin carátula al que se le agrega
   const usingApi = mode === 'api' && !error;
   const isCloud = mode === 'cloud';
   const canEdit = isCloud ? cloudInfo.editor : auth?.usuario?.rol !== 'lector';
 
-  const books = useMemo(
+  // todo lo guardado: los libros de la estantería y los deseos
+  const everything = useMemo(
     () => (rawBooks && isCloud ? rawBooks.map((b) => (overrides[b.id] ? { ...b, ...overrides[b.id] } : b)) : rawBooks),
     [rawBooks, overrides, isCloud]
   );
+  const books = useMemo(() => everything && everything.filter((b) => !b.wish), [everything]);
+  const wishes = useMemo(() => (everything || []).filter((b) => b.wish), [everything]);
 
   // Con inicio de sesión: si el servidor falla se muestra el error con «Reintentar»,
   // nunca libros de ejemplo (parecería que se perdieron los propios).
@@ -148,6 +162,7 @@ export default function App() {
       saved = { ...book, own: true };
     }
     if (!isCloud) setBooks((list) => [...list, saved]);
+    if (saved.wish) return;
     clearFilters();
     setReveal({ id: saved.id, n: Date.now() });
   }, [usingApi, isCloud, t]);
@@ -158,6 +173,40 @@ export default function App() {
     else saveOwnBooks(loadOwnBooks().filter((b) => b.id !== book.id));
     setBooks((list) => list.filter((b) => b.id !== book.id));
   }, [usingApi, isCloud]);
+
+  // ── Deseos, carátula y orden ───────────────────────────────────────────
+  /** Guarda y espera la respuesta: si falla lanza el error y nada cambia en pantalla. */
+  const commit = useCallback(async (id, patch) => {
+    if (isCloud) { await updateBook(cloudRef.current, id, patch); return; }
+    if (usingApi) await updateLibro(id, patch, getToken());
+    else if (!saveLocalEdit(id, patch)) throw new Error(t('err.localFull'));
+    setBooks((list) => {
+      const next = { ...list.find((b) => b.id === id), ...patch };
+      // al cambiar de lista entra al final, igual que en la base
+      return 'wish' in patch ? [...list.filter((b) => b.id !== id), next] : list.map((b) => (b.id === id ? next : b));
+    });
+  }, [isCloud, usingApi, t]);
+
+  const saveWish = (data) => (wishOpen === 'nuevo'
+    ? addBook({ id: `local-${Date.now().toString(36)}`, format: 'fisico', readStatus: 'pendiente', cover: '', ...data, wish: true })
+    : commit(wishOpen.id, data));
+  const moveWish = async (w, wish) => {
+    await commit(w.id, { wish, order: isCloud ? Date.now() : null });
+    setGotWish(wish ? null : w);
+  };
+
+  const saveOrder = async (ids) => {
+    const at = new Map(ids.map((id, i) => [id, i]));
+    if (isCloud) await Promise.all(books.filter((b) => b.order !== at.get(b.id)).map((b) => updateBook(cloudRef.current, b.id, { order: at.get(b.id) })));
+    else if (usingApi) await saveOrden(ids, getToken());
+    else for (const id of ids) if (!saveLocalEdit(id, { order: at.get(id) })) throw new Error(t('err.localFull'));
+    if (!isCloud) setBooks((list) => byOrder(list.map((b) => (at.has(b.id) ? { ...b, order: at.get(b.id) } : b))));
+    setMoving(false);
+  };
+  const startMoving = () => { clearFilters(); setSelection({ id: null, face: null }); setMoving(true); };
+  const goView = (v) => { setView(v); setMoving(false); setGotWish(null); setSelection({ id: null, face: null }); };
+  const inWishes = view === 'deseos';
+  const onAdd = () => (inWishes ? setWishOpen('nuevo') : setSheetOpen(true));
 
   // ── Filtros y conteos ──────────────────────────────────────────────────
   const counts = useMemo(() => {
@@ -214,24 +263,31 @@ export default function App() {
           <p className="eyebrow">{t('app.eyebrow')}</p>
         </div>
         <div className="title-row">
-          <h1>{t('app.title')}</h1>
-          {canEdit && mode !== 'connecting' ? <button type="button" className="add-btn" onClick={() => setSheetOpen(true)} aria-haspopup="dialog">
+          <h1>{t(inWishes ? 'view.wishes' : 'app.title')}</h1>
+          {canEdit && mode !== 'connecting' && !moving ? <button type="button" className="add-btn" onClick={onAdd} aria-haspopup="dialog">
             <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3v12M3 9h12" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /></svg>
-            {t('app.add')}
+            {t(inWishes ? 'wish.addShort' : 'app.add')}
           </button> : null}
         </div>
         <SyncBar
           mode={mode} cloudState={cloudState} canEdit={canEdit}
-          books={books} cloud={cloudRef}
+          books={everything} cloud={cloudRef}
           onAdd={() => setSheetOpen(true)}
         />
-        {books?.length ? (
+        {everything && !moving ? (
+          <div className="seg view-tabs" role="group" aria-label={t('view.label')}>
+            {[['estante', 'view.shelf', books.length], ['deseos', 'view.wishes', wishes.length]].map(([k, label, n]) => (
+              <button key={k} type="button" aria-pressed={view === k} className={view === k ? 'on' : ''} onClick={() => goView(k)}>{t(label)} <i>{n}</i></button>
+            ))}
+          </div>
+        ) : null}
+        {books?.length && !inWishes && !moving ? (
           <p className="lede">
             {t('count.formats', counts)}<br />
             <span className="lede-read">{t('count.status', counts)}</span>
           </p>
         ) : null}
-        {books && counts.total ? (
+        {books && counts.total && !inWishes && !moving ? (
           <div className="progress" role="img" aria-label={t('count.readPct', { p: Math.round((counts.leido / counts.total) * 100) })}>
             <span style={{ width: `${(counts.leido / counts.total) * 100}%`, background: READ_STATUS.leido.color }} />
             <span style={{ width: `${(counts.leyendo / counts.total) * 100}%`, background: READ_STATUS.leyendo.color }} />
@@ -239,7 +295,7 @@ export default function App() {
         ) : null}
       </header>
 
-      {books?.length ? <nav className="filters" aria-label={t('search.aria')}>
+      {books?.length && !inWishes && !moving ? <nav className="filters" aria-label={t('search.aria')}>
         <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); e.currentTarget.querySelector('input')?.blur(); }}>
           <svg className="search-ico" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="m13 13 4.5 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
           <input
@@ -259,6 +315,7 @@ export default function App() {
             {books ? (anyActive ? t('count.of', { n: visible.length, total: counts.total }) : t('count.books', { n: counts.total })) : ''}
           </span>
           {anyActive ? <button type="button" className="link" onClick={clearFilters}>{t('filters.clear')}</button> : null}
+          {canEdit && books.length > 1 ? <button type="button" className="btn btn-ghost sm move-btn" onClick={startMoving}>{t('move.title')}</button> : null}
         </div>
         {activeChips.length ? (
           <ul className="active-filters" aria-label={t('active.aria')}>
@@ -292,7 +349,10 @@ export default function App() {
         ) : null}
       </nav> : null}
 
-      <section className="shelf-wrap" aria-label={t('shelf.aria')}>
+      <p className="wish-done" role="status">
+        {gotWish ? <><span>{t('wish.gotDone', { title: gotWish.title })}</span><button type="button" className="btn btn-ghost sm" onClick={() => moveWish(gotWish, true).catch(() => setSave('error'))}>{t('wish.undo')}</button></> : null}
+      </p>
+      <section className="shelf-wrap" aria-label={t(inWishes ? 'view.wishes' : 'shelf.aria')}>
         {SOURCE === 'api' && error && !books ? (
           <div className="empty" role="alert">
             <h2>{t('shelf.apiDownTitle')}</h2>
@@ -300,6 +360,8 @@ export default function App() {
             <div className="empty-actions"><button type="button" className="btn btn-primary" onClick={cargarApi}>{t('shelf.retry')}</button></div>
           </div>
         ) : !books ? <div className="loading">{t(mode === 'connecting' ? 'shelf.connecting' : 'shelf.loading')}</div>
+          : inWishes ? <WishList wishes={wishes} canEdit={canEdit} onAdd={onAdd} onEdit={setWishOpen} onGot={(w) => moveWish(w, false)} />
+          : moving && books.length ? <MoveShelf books={books} onSave={saveOrder} onCancel={() => setMoving(false)} />
           : !books.length ? <EmptyShelf canEdit={canEdit} isCloud={isCloud} cloud={cloudRef} onAdd={() => setSheetOpen(true)} />
           : visible.length ? <Bookshelf books={visible} onSelectionChange={setSelection} reveal={reveal} goto={goto} />
           : (
@@ -310,9 +372,9 @@ export default function App() {
           )}
       </section>
 
-      {books?.length ? <Legend /> : null}
+      {books?.length && !inWishes && !moving ? <Legend /> : null}
 
-      <section className="caption" aria-live="polite">
+      {inWishes || moving ? null : <section className="caption" aria-live="polite">
         <div className="steps" role="group" aria-label={t('steps.label')}>
           {STEPS.map((st) => (
             <button
@@ -339,6 +401,7 @@ export default function App() {
             <p className="hint">{hint}</p>
             {canEdit ? (
               <BookEditor book={book} onChange={update} save={save} usingApi={usingApi} isCloud={isCloud} categories={categories}
+                onCover={!book.cover && (!isCloud || cloudInfo.canUpload) ? () => setCoverFor(book) : null}
                 onDelete={isCloud || usingApi || book.own ? () => removeBook(book) : null} />
             ) : <BookReadOnly book={book} />}
           </>
@@ -349,7 +412,7 @@ export default function App() {
           </>
         )}
         {error && SOURCE !== 'api' ? <p className="err">{t('panel.apiError', { e: error })}</p> : null}
-      </section>
+      </section>}
 
       <AddBookSheet
         open={sheetOpen}
@@ -362,14 +425,24 @@ export default function App() {
         existingTitles={(books || []).map((b) => b.title)}
       />
 
-      {mode !== 'connecting' ? (
+      {wishOpen ? (
+        <WishSheet
+          wish={wishOpen === 'nuevo' ? null : wishOpen} canUpload={!isCloud || cloudInfo.canUpload}
+          onSave={saveWish} onDelete={() => removeBook(wishOpen)} onClose={() => setWishOpen(null)}
+        />
+      ) : null}
+      {coverFor ? <CoverSheet book={coverFor} onSave={(p) => commit(coverFor.id, p)} onClose={() => setCoverFor(null)} /> : null}
+
+      {mode !== 'connecting' && !moving ? (
         <FloatControls
-          hasBooks={!!books?.length} canEdit={canEdit} onAdd={() => setSheetOpen(true)} onSearch={focusSearch}
+          hasBooks={!!books?.length && !inWishes} canEdit={canEdit} onAdd={onAdd} addLabel={inWishes ? t('wish.add') : ''} onSearch={focusSearch}
+          onMove={canEdit && books?.length > 1 ? startMoving : null}
           scope={scope} setScope={setScope} fFormat={fFormat} setFFormat={setFFormat} fStatus={fStatus} setFStatus={setFStatus}
           cats={cats} setCats={setCats} toggleCat={toggleCat} sort={sort} setSort={setSort}
           shownCats={shownCats} catCounts={catCounts} counts={counts} visibleCount={visible.length} anyActive={anyActive}
           account={auth ? {
             nombre: auth.usuario.nombre, rol: auth.usuario.rol,
+            onProfile: () => setCuenta('perfil'),
             onPassword: () => setCuenta('clave'),
             onUsers: auth.usuario.rol === 'admin' ? () => setCuenta('usuarios') : null,
             onMaster: auth.usuario.rol === 'admin' ? () => setCuenta('maestro') : null,
@@ -378,6 +451,7 @@ export default function App() {
           } : null}
         />
       ) : null}
+      {cuenta === 'perfil' && auth ? <PerfilSheet usuario={auth.usuario} onGuardado={auth.setUsuario} onClose={() => setCuenta(null)} /> : null}
       {cuenta === 'clave' ? <PasswordSheet onClose={() => setCuenta(null)} /> : null}
       {cuenta === 'usuarios' && auth ? <UsersSheet yo={auth.usuario} onClose={() => setCuenta(null)} /> : null}
       {/* el maestro puede cambiar libros del propio admin: al cerrarlo se recarga su estantería */}
@@ -405,7 +479,7 @@ function Segmented({ label, value, options, onChange }) {
   );
 }
 
-function BookEditor({ book, onChange, save, usingApi, isCloud, onDelete, categories }) {
+function BookEditor({ book, onChange, save, usingApi, isCloud, onDelete, onCover, categories }) {
   const { t } = useI18n();
   const format = normFormat(book.format);
   const status = normStatus(book.readStatus);
@@ -448,8 +522,9 @@ function BookEditor({ book, onChange, save, usingApi, isCloud, onDelete, categor
           : save === 'guardado' ? t(isCloud ? 'save.cloud' : usingApi ? 'save.api' : 'save.local')
           : save === 'error' ? t('save.error') : ' '}
       </p>
-      {(book.isbn || book.publisher) ? (
-        <p className="meta-line">{[book.publisher, book.isbn && `ISBN ${book.isbn}`].filter(Boolean).join(' · ')}</p>
+      {onCover ? <button type="button" className="btn btn-scan cover-btn" onClick={onCover}>{t('cover.add')}</button> : null}
+      {(book.isbn || book.publisher || book.who) ? (
+        <p className="meta-line">{[book.publisher, book.isbn && `ISBN ${book.isbn}`, book.who && t('wish.by', { who: book.who })].filter(Boolean).join(' · ')}</p>
       ) : null}
       {onDelete ? (
         <div className="danger">

@@ -719,3 +719,32 @@ textarea::placeholder { color: var(--placeholder); }
   .btn-isbn { width: 48px; }
   .link, .link-btn, .read-text summary { min-height: 44px; display: inline-flex; align-items: center; }
 }
+
+/* Secciones, deseos y modo mover */
+.view-tabs { margin-top: 16px; max-width: 420px; }
+.view-tabs button { min-height: 44px; }
+.view-tabs i { font-style: normal; opacity: .7; margin-left: 4px; }
+.filter-bar .move-btn { margin-left: auto; min-height: 40px; padding-block: 0; }
+.cover-btn { justify-self: start; }
+.wish-done { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin: 14px 22px 0; font-size: 14.5px; color: var(--ok); }
+.wish-done:empty { display: none; }
+.wish-done .btn, .wish-actions .btn { min-height: 44px; padding-block: 0; }
+.wish-err { margin: 16px 22px 0; }
+.wishes { list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 18px 22px 0; padding: 0; }
+.wish { display: flex; gap: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.wish-cover { flex: none; width: 84px; height: 126px; border-radius: 3px; object-fit: cover; background: var(--photo-bg); }
+.wish-cover.is-blank { padding: 10px 8px; font: 600 12.5px/1.2 var(--bs-serif); overflow: hidden; overflow-wrap: anywhere; }
+.wish-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.wish-main h2 { margin: 0; font: 600 18px/1.2 var(--bs-serif); overflow-wrap: anywhere; }
+.wish-main p { margin: 0; font-size: 14px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.wish-main .wish-why { color: var(--ink); white-space: pre-line; }
+.wish-main .wish-prio { font-weight: 500; color: var(--ink); }
+.wish-main .wish-prio.is-alta { color: var(--accent-text); }
+.wish-main .wish-prio.is-baja { color: var(--muted); }
+.wish-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 8px; }
+.cover-field { display: grid; grid-template-columns: minmax(0, 260px); gap: 8px; }
+.cover-field .photo-help:empty { display: none; }
+@media (min-width: 720px) {
+  .wishes, .wish-done, .wish-err { margin-left: 40px; margin-right: 40px; }
+  .wishes { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+}

@@ -64,6 +64,11 @@ export function fromLibro(row) {
     note: row.nota_resumen || '',
     notes: normNotes(row.notas),
     categories: normCategories(row.categorias, row.genero),
+    // lista de deseos: aún no está en la estantería
+    wish: row.deseo === true,
+    who: row.quien || '',
+    prio: String(row.prio || '').toLowerCase(),
+    why: row.nota || '',
     // datos propios de la app que se conservan para otras vistas
     meta: { genero: row.genero, prio: row.prio, quien: row.quien, comprado: row.comprado, nota: row.nota },
   };
@@ -77,6 +82,9 @@ export function toLibroPatch(patch) {
   if ('note' in patch) out.nota_resumen = patch.note;
   if ('notes' in patch) out.notas = normNotes(patch.notes);
   if ('categories' in patch) out.categorias = normCategories(patch.categories);
+  for (const [k, col] of Object.entries({
+    title: 'titulo', author: 'autor', wish: 'deseo', who: 'quien', prio: 'prio', why: 'nota', cover: 'portada_url', aspect: 'portada_ratio',
+  })) if (k in patch) out[col] = patch[k];
   return out;
 }
 
@@ -98,7 +106,9 @@ export async function fetchLibros(token) {
   return rows.map(fromLibro);
 }
 
-export async function updateLibro(id, patch, token) {
+export async function updateLibro(id, cambios, token) {
+  const patch = { ...cambios };
+  if (patch.cover?.startsWith('data:')) patch.cover = await uploadImagen(patch.cover, token);
   const res = await fetch(`${API}/libros/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...auth(token) },
@@ -106,6 +116,16 @@ export async function updateLibro(id, patch, token) {
   });
   if (!res.ok) throw fallo(res);
   return res.json().catch(() => ({}));
+}
+
+/** Guarda el orden manual del estante (ids de izquierda a derecha). */
+export async function saveOrden(ids, token) {
+  const res = await fetch(`${API}/libros/orden`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...auth(token) },
+    body: JSON.stringify({ ids }),
+  });
+  if (!res.ok) throw fallo(res);
 }
 
 /** Libro nuevo de la estantería → cuerpo para POST /api/libros */
@@ -116,6 +136,7 @@ export function toLibroRow(b) {
     nota_resumen: b.note || '', notas: normNotes(b.notes), categorias: normCategories(b.categories), portada_url: b.cover || '', contraportada_url: b.backCover || '',
     portada_ratio: b.aspect || null, isbn: b.isbn || null, editorial: b.publisher || null,
     via_foto: !!b.viaFoto, color_lomo: b.spineColor || '', color_tinta: b.spineInk || '', lomo_url: b.spine || '',
+    ...(b.wish ? { deseo: true, quien: b.who || '', prio: b.prio || '', nota: b.why || '' } : {}),
   };
 }
 

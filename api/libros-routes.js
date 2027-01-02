@@ -39,6 +39,30 @@ module.exports = function librosRoutes(app, pool, auth, { actividad, fotos } = {
     }
   });
 
+  // Orden manual del estante: { ids: [...] } con los libros propios de izquierda a derecha.
+  // Lo que no es del usuario se ignora; un libro suyo que falte en la lista (agregado en otro
+  // equipo mientras tanto) queda al final. Va antes de /:id para que «orden» no se tome por un id.
+  app.put('/api/libros/orden', verificarToken, soloEditores, limiteEditar, express.json({ limit: '200kb' }), async (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(idValido) : [];
+    if (!ids.length || ids.length > 10000 || ids.includes(null) || new Set(ids).size !== ids.length) {
+      return res.status(400).json({ error: 'El orden no es válido', codigo: 'datos' });
+    }
+    try {
+      const { rowCount } = await pool.query(
+        `UPDATE libros l SET orden_estante = n.pos
+         FROM (SELECT b.id, o.pos::int AS pos FROM libros b
+               LEFT JOIN unnest($1::int[]) WITH ORDINALITY AS o(id, pos) ON o.id = b.id
+               WHERE b.usuario_id = $2 AND NOT b.deseo) n
+         WHERE l.id = n.id AND l.orden_estante IS DISTINCT FROM n.pos`, [ids, req.user.id]
+      );
+      if (rowCount) registrar(req, 'estante_ordenado', { detalle: { movidos: rowCount } });
+      res.json({ ok: true });
+    } catch (e) {
+      console.error('ordenar libros:', e.message);
+      res.status(500).json({ error: 'No se pudo guardar el orden' });
+    }
+  });
+
   // Edición parcial: solo los campos que llegan y son válidos. Libros ajenos responden 404
   // (igual que si no existieran, para no revelar qué ids hay).
   app.put('/api/libros/:id', verificarToken, soloEditores, limiteEditar, express.json({ limit: '1mb' }), async (req, res) => {
@@ -54,6 +78,8 @@ module.exports = function librosRoutes(app, pool, auth, { actividad, fotos } = {
       // fecha de lectura: se pone al marcar leído (si no tenía) y se quita si deja de estarlo
       sets.push(v.estado_lectura === 'leido' ? 'leido_en = COALESCE(leido_en, CURRENT_DATE)' : 'leido_en = NULL');
     }
+    // al pasar de la lista de deseos a la estantería (o al revés) el libro entra al final
+    if ('deseo' in v && !('orden_estante' in v)) sets.push(`orden_estante = CASE WHEN deseo = $${cols.indexOf('deseo') + 1} THEN orden_estante ELSE NULL END`);
     if (!sets.length) return res.status(400).json({ error: 'No hay cambios válidos', codigo: 'datos' });
     vals.push(id, req.user.id);
     try {

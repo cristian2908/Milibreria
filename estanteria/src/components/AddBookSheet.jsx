@@ -128,16 +128,6 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
     setForm((f) => ({ ...f, ...v }));
   };
 
-  // Busca el libro en la foto con OpenCV (no bloquea: si falla, se usa la foto completa)
-  const autoCrop = async (img) => {
-    let cv;
-    try { cv = await loadOpenCVFrom(OPENCV_URLS); } catch { return { quad: null, crop: 'sin-opencv' }; }
-    try {
-      const r = await detectBook(cv, imageDataOf(img, 1200));
-      return r.confident ? { quad: r.quad, crop: 'listo' } : { quad: null, crop: 'nada' };
-    } catch { return { quad: null, crop: 'nada' }; }
-  };
-
   const pick = (which) => (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -481,7 +471,17 @@ export default function AddBookSheet({ open, onClose, onSave, source, token, cat
   );
 }
 
-function PhotoTile({ label, required, preview, onPick, onDropFile, onClear }) {
+// Busca el libro en la foto con OpenCV (no bloquea: si falla, se usa la foto completa)
+export async function autoCrop(img) {
+  let cv;
+  try { cv = await loadOpenCVFrom(OPENCV_URLS); } catch { return { quad: null, crop: 'sin-opencv' }; }
+  try {
+    const r = await detectBook(cv, imageDataOf(img, 1200));
+    return r.confident ? { quad: r.quad, crop: 'listo' } : { quad: null, crop: 'nada' };
+  } catch { return { quad: null, crop: 'nada' }; }
+}
+
+export function PhotoTile({ label, required, preview, onPick, onDropFile, onClear }) {
   const { t } = useI18n();
   const [over, setOver] = useState(false);
   const principal = useRef(null);

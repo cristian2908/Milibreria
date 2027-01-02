@@ -17,18 +17,18 @@ function repoUsuarios(pool, cfg) {
   const nombreSql = q.nombre ? `u.${q.nombre}::text` : `u.${q.login}::text`;
   // datos de la cuenta (correo, estado...) en la tabla «cuentas»; sin fila = cuenta antigua activa
   const cols = `u.${q.id} AS id, u.${q.login}::text AS usuario, ${nombreSql} AS nombre, u.${q.rol}::text AS rol,
-    c.correo, COALESCE(c.correo_verificado, false) AS correo_verificado, COALESCE(c.estado, 'activo') AS estado,
+    c.correo, c.ciudad, COALESCE(c.correo_verificado, false) AS correo_verificado, COALESCE(c.estado, 'activo') AS estado,
     c.creado_en, c.ultimo_acceso, c.sesiones_desde`;
   const desde = `${q.tabla} u LEFT JOIN cuentas c ON c.usuario_id = u.${q.id}`;
   const aRol = (v) => Object.keys(cfg.roles).find((k) => cfg.roles[k] === String(v)) || 'lector';
   const deRol = (r) => cfg.roles[r];
   const fila = (r) => (r ? {
     id: r.id, usuario: r.usuario, nombre: r.nombre || r.usuario, rol: aRol(r.rol),
-    correo: r.correo || null, correoVerificado: !!r.correo_verificado, estado: r.estado,
+    correo: r.correo || null, ciudad: r.ciudad || '', correoVerificado: !!r.correo_verificado, estado: r.estado,
     creadoEn: r.creado_en || null, ultimoAcceso: r.ultimo_acceso || null,
     sesionesDesde: r.sesiones_desde ? new Date(r.sesiones_desde).getTime() : null,
   } : null);
-  const CAMPOS_CUENTA = ['correo', 'correo_verificado', 'estado', 'acepto_datos_en', 'ultimo_acceso', 'sesiones_desde'];
+  const CAMPOS_CUENTA = ['correo', 'ciudad', 'correo_verificado', 'estado', 'acepto_datos_en', 'ultimo_acceso', 'sesiones_desde'];
 
   return {
     aRol,
@@ -65,7 +65,7 @@ function repoUsuarios(pool, cfg) {
     },
     async lista() {
       const { rows } = await pool.query(
-        `SELECT ${cols}, (SELECT count(*) FROM libros l WHERE l.usuario_id = u.${q.id})::int AS libros
+        `SELECT ${cols}, (SELECT count(*) FROM libros l WHERE l.usuario_id = u.${q.id} AND NOT l.deseo)::int AS libros
          FROM ${desde} ORDER BY (COALESCE(c.estado, 'activo') = 'pendiente') DESC, u.${q.id}`
       );
       return rows.map((r) => ({ ...fila(r), libros: r.libros }));
@@ -127,6 +127,11 @@ function repoUsuarios(pool, cfg) {
       return rows.map((r) => r.correo);
     },
   };
+}
+
+/** Ciudad escrita a mano: sin caracteres de control ni < >, una sola línea y hasta 80 letras. */
+function ciudadLimpia(v) {
+  return typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) : '';
 }
 
 /** Lo que el navegador puede ver de un usuario (sin datos internos de la sesión). */
@@ -303,6 +308,19 @@ function crearAuth(pool, cfg, { actividad } = {}) {
       res.json({ usuario: req.user });
     });
 
+    // Datos propios: por ahora solo la ciudad (opcional; vacía la borra)
+    app.put('/api/yo', verificarToken, limitador(30, 15 * 60 * 1000), json, async (req, res) => {
+      if (typeof req.body?.ciudad !== 'string') return res.status(400).json({ error: 'Escribe tu ciudad', codigo: 'datos' });
+      try {
+        await repo.guardarCuenta(req.user.id, { ciudad: ciudadLimpia(req.body.ciudad) || null });
+        registrar(req, 'perfil_editado', { detalle: { campos: ['ciudad'] } }); // sin anotar cuál es
+        res.json({ usuario: publico(await repo.porId(req.user.id)) });
+      } catch (e) {
+        console.error('guardar perfil:', e.message);
+        res.status(500).json({ error: 'Error del servidor' });
+      }
+    });
+
     const limiteCambio = limitador(5, 15 * 60 * 1000);
     app.post('/api/yo/contrasena', verificarToken, limiteCambio, json, async (req, res) => {
       const { actual, nueva } = req.body || {};
@@ -328,4 +346,4 @@ function crearAuth(pool, cfg, { actividad } = {}) {
   return { repo, verificarToken, requiereRol, puedeEditar, rutas, firmar };
 }
 
-module.exports = { crearAuth, repoUsuarios, contrasenaValida, contrasenaDebil, usuarioValido, esBcrypt, publico, COSTO_BCRYPT, ROLES };
+module.exports = { crearAuth, repoUsuarios, contrasenaValida, contrasenaDebil, usuarioValido, esBcrypt, publico, ciudadLimpia, COSTO_BCRYPT, ROLES };

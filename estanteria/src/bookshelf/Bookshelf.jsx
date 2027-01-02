@@ -2,24 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Book3D from './Book3D.jsx';
 import { useCoverInfos } from './useCoverInfo.js';
 import { layoutRows, clamp } from './geometry.js';
+import { PLANK, ROW_GAP, ROW_PAD, shelfSize, useReducedMotion, useShelfWidth } from './size.js';
 import { BAJITA, useMedia } from '../useMedia.js';
 import './bookshelf.css';
-
-const PLANK = 16; // canto de la tabla
-const ROW_PAD = 14; // aire entre el borde de la tabla y los libros
-const ROW_GAP = 64; // entre una tabla y los libros de la fila de abajo
-
-function useReducedMotion() {
-  const [r, setR] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches);
-  useEffect(() => {
-    if (typeof matchMedia === 'undefined') return;
-    const mq = matchMedia('(prefers-reduced-motion: reduce)');
-    const on = () => setR(mq.matches);
-    mq.addEventListener?.('change', on);
-    return () => mq.removeEventListener?.('change', on);
-  }, []);
-  return r;
-}
 
 /**
  * Estantería 3D interactiva. Cada tabla mide lo mismo que el cuadro de información;
@@ -36,32 +21,13 @@ function useReducedMotion() {
 export default function Bookshelf({ books, onSelectionChange, coverWidth: fixedWidth, reveal, goto }) {
   const scrollerRef = useRef(null);
   const measureRef = useRef(null);
-  const [viewW, setViewW] = useState(390); // ancho disponible
-  const [panelW, setPanelW] = useState(346); // ancho del cuadro de información
+  const [viewW, panelW] = useShelfWidth(scrollerRef, measureRef);
   const [sel, setSel] = useState(null); // { id, face }
   const reducedMotion = useReducedMotion();
   const bajita = useMedia(BAJITA);
   const infos = useCoverInfos(books);
 
-  useLayoutEffect(() => {
-    const el = scrollerRef.current, m = measureRef.current;
-    if (!el || !m) return;
-    const measure = () => { setViewW(el.clientWidth); setPanelW(m.clientWidth); };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    ro.observe(m);
-    return () => ro.disconnect();
-  }, []);
-
-  // Ancho de portada según el contenedor: celular, computador y monitores grandes.
-  // En un celular acostado manda el alto: libros pequeños para que se vea la fila completa.
-  const coverWidth = fixedWidth || (bajita ? 100 : Math.round(clamp(viewW * 0.36, 118, Math.max(180, viewW * 0.145))));
-  const depth = coverWidth + 22;
-  // En monitores grandes el punto de vista se aleja: así los libros de las orillas no se ven de lado
-  const perspective = Math.max(1100, viewW);
-  // El canto de la tabla está más cerca y se ve más grande: se compensa para que calce con el cuadro
-  const shelfW = Math.round(panelW * (1 - depth / 2 / perspective));
+  const { coverWidth, depth, perspective, shelfW } = shelfSize(viewW, panelW, bajita, fixedWidth);
 
   const withAspect = useMemo(
     () => books.map((b) => ({ ...b, aspect: infos[b.id]?.aspect || b.aspect, spineAspect: infos[b.id]?.spineAspect || null })),

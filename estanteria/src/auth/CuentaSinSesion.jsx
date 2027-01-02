@@ -29,7 +29,7 @@ function CampoCodigo({ id, value, onChange, inputRef }) {
  */
 export function PedirCuenta({ conCorreo, onVolver }) {
   const { t } = useI18n();
-  const [f, setF] = useState({ nombre: '', usuario: '', correo: '', contrasena: '', repite: '', acepto: false, sitio_web: '' });
+  const [f, setF] = useState({ nombre: '', usuario: '', correo: '', ciudad: '', contrasena: '', repite: '', acepto: false, sitio_web: '' });
   const [paso, setPaso] = useState('datos'); // datos → codigo → listo
   const [codigo, setCodigo] = useState('');
   const [error, setError] = useState('');
@@ -53,7 +53,7 @@ export function PedirCuenta({ conCorreo, onVolver }) {
     setEnviando(true); setError('');
     try {
       const r = await cuentaApi.registrar({
-        nombre: f.nombre.trim(), usuario: f.usuario.trim(), correo, contrasena: f.contrasena, acepto: true, sitio_web: f.sitio_web,
+        nombre: f.nombre.trim(), usuario: f.usuario.trim(), correo, ciudad: f.ciudad.trim(), contrasena: f.contrasena, acepto: true, sitio_web: f.sitio_web,
       });
       setF((x) => ({ ...x, contrasena: '', repite: '' }));
       setPaso(r.verificar ? 'codigo' : 'listo');
@@ -129,6 +129,10 @@ export function PedirCuenta({ conCorreo, onVolver }) {
         <input id="reg-correo" type="email" value={f.correo} onChange={set('correo')} autoComplete="email" autoCapitalize="none"
           spellCheck={false} maxLength={254} aria-describedby={conCorreo ? 'reg-correo-hint' : undefined} />
         {conCorreo ? <span id="reg-correo-hint" className="field-hint">{t('reg.emailHint')}</span> : null}
+      </div>
+      <div className="field">
+        <label className="field-label" htmlFor="reg-ciudad">{t('profile.city')}</label>
+        <input id="reg-ciudad" value={f.ciudad} onChange={set('ciudad')} autoComplete="address-level2" maxLength={80} />
       </div>
       <CampoClave id="reg-clave" label={t('auth.password')} value={f.contrasena} onChange={set('contrasena')} autoComplete="new-password" hint={t('reg.passwordRule')} />
       <CampoClave id="reg-repite" label={t('account.repeat')} value={f.repite} onChange={set('repite')} autoComplete="new-password" />

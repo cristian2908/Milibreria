@@ -49,6 +49,8 @@ componentes React reutilizables (ver `NOTICE.md`).
 - **¿Olvidaste tu contraseña?:** código de 6 números al correo (necesita SMTP, ver `.env.example`).
 - **Usuarios:** aprobar o rechazar solicitudes, rol, correo, bloquear y desbloquear, contraseña
   temporal, último ingreso y cuántos libros tiene cada quien.
+- **Mi perfil:** cada persona puede escribir su ciudad (opcional; la ven ella y el admin). Por
+  ahora es solo un dato.
 - **Maestro de libros:** todos los libros de la base del servidor, con búsqueda, filtros,
   edición, cambio de dueño y borrado. Exporta a CSV (Excel en español) o a una copia JSON.
 - **Actividad y uso:** cifras de uso, gráfico de 30 días y el registro de actividad con filtros
@@ -189,6 +191,12 @@ almacén de imágenes. Se sincroniza entre el celular y el computador.
 - **Resultados:** debajo del buscador aparece la lista de coincidencias con el
   fragmento donde se encontró, por ejemplo "Nota p. 38: …golfo de ejecución…". Al
   tocar una, el estante va al libro y lo saca.
+- **Mover libros:** el botón «Mover libros» abre la estantería con los lomos de frente. Arrastra
+  un libro con el mouse o el dedo, o elígelo y usa las flechas; «Guardar orden» lo deja así
+  (`orden_estante`) y «Cancelar» no cambia nada.
+- **Deseos:** pestaña con los libros que quieres o te recomendaron: quién, por qué, prioridad y
+  carátula opcional. «Ya lo tengo» lo pasa al final de la estantería. Un deseo es un libro con
+  `deseo = true` (no usa `comprado`) y no cuenta en los totales.
 - **Filtros combinables:** categorías (si eliges varias, deben estar todas) + formato
   + estado de lectura. Orden: estante, título, autor, más páginas o leyendo primero.
   "Limpiar" quita todo.
