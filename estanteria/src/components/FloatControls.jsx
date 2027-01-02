@@ -27,10 +27,11 @@ export const Icon = {
   master: <svg {...S}><rect x="3" y="3.5" width="14" height="13" rx="1.5" /><path d="M3 8h14M3 12.2h14M8 8v8.5" /></svg>,
   activity: <svg {...S}><path d="M2.5 10.5h3l2-5 3.5 9 2-4.5h4.5" /></svg>,
 };
+const MOVE_ICON = <svg {...S}><path d="M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3" /></svg>;
 const SORT_ICON = { estante: Icon.shelf, titulo: Icon.az, autor: Icon.person, paginas: Icon.pages, estado: Icon.bookmark };
 
 export default function FloatControls({
-  hasBooks, canEdit, onAdd, onSearch, account,
+  hasBooks, canEdit, onAdd, addLabel, onSearch, onMove, account,
   scope, setScope, fFormat, setFFormat, fStatus, setFStatus,
   cats, setCats, toggleCat, sort, setSort,
   shownCats, catCounts, counts, visibleCount, anyActive,
@@ -97,11 +98,12 @@ export default function FloatControls({
       {
         key: 'orden', label: t('filters.sort'), icon: Icon.sort, dot: sort !== 'estante',
         panel: (close) => (
-          <div className="fl-list" role="radiogroup" aria-label={t('filters.sort')}>
+          <div className="fl-list" role="group" aria-label={t('filters.sort')}>
             {SORTS.map((k) => (
               <FloatItem key={k} role="radio" checked={sort === k} icon={SORT_ICON[k]}
                 onClick={() => { setSort(k); close(); }}>{t(`sort.${k}`)}</FloatItem>
             ))}
+            {onMove ? <FloatItem className="fl-accent" icon={MOVE_ICON} onClick={() => { close(false); onMove(); }}>{t('move.title')}</FloatItem> : null}
           </div>
         ),
       },
@@ -134,13 +136,14 @@ export default function FloatControls({
         </FloatSection>
         {canEdit ? (
           <div className="fl-list fl-sep">
-            <FloatItem className="fl-accent" icon={Icon.plus} onClick={() => { close(); onAdd(); }}>{t('float.add')}</FloatItem>
+            <FloatItem className="fl-accent" icon={Icon.plus} onClick={() => { close(); onAdd(); }}>{addLabel || t('float.add')}</FloatItem>
           </div>
         ) : null}
         {account ? (
           <FloatSection title={t('account.title')}>
             <p className="fl-account"><span className="fl-account-name">{account.nombre}</span> · {t(`roles.${account.rol}`)}</p>
             <div className="fl-list">
+              <FloatItem icon={Icon.person} onClick={() => { close(); account.onProfile(); }}>{t('profile.title')}</FloatItem>
               <FloatItem icon={Icon.key} onClick={() => { close(); account.onPassword(); }}>{t('account.password')}</FloatItem>
               {account.onUsers ? (
                 <FloatItem icon={Icon.users} onClick={() => { close(); account.onUsers(); }}>{t('account.users')}</FloatItem>

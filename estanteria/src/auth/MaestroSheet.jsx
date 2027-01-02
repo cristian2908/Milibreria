@@ -84,7 +84,7 @@ export default function MaestroSheet({ onClose, onCambio }) {
             <button type="button" className="master-item" aria-expanded={abierto === l.id} onClick={() => setAbierto(abierto === l.id ? null : l.id)}>
               <span className="master-title">{l.titulo}</span>
               <span className="master-meta">
-                {[l.autor, l.dueno, t(`master.state_${l.estado_lectura || 'pendiente'}`)].filter(Boolean).join(' · ')}
+                {[l.autor, l.dueno, t(l.deseo ? 'master.wish' : `master.state_${l.estado_lectura || 'pendiente'}`)].filter(Boolean).join(' · ')}
               </span>
             </button>
             {abierto === l.id ? (

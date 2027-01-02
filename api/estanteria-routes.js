@@ -367,7 +367,7 @@ function limpiarLomos(datos) {
 // Solo estas columnas llegan a la base; usuario_id, id y leido_en del navegador se ignoran.
 const COLUMNAS_LIBRO = ['titulo', 'autor', 'quien', 'prio', 'genero', 'nota', 'comprado', 'via_foto',
   'descripcion', 'paginas', 'portada_url', 'contraportada_url', 'portada_ratio', 'color_lomo', 'color_tinta', 'lomo_url', 'orden_estante',
-  'formato', 'estado_lectura', 'nota_resumen', 'notas', 'categorias', 'isbn', 'editorial'];
+  'formato', 'estado_lectura', 'nota_resumen', 'notas', 'categorias', 'isbn', 'editorial', 'deseo'];
 const LARGOS = { autor: 300, quien: 120, prio: 20, genero: 200, nota: 2000, descripcion: 4000, nota_resumen: 1500, editorial: 200 };
 const ESTADOS = ['pendiente', 'leyendo', 'leido'];
 
@@ -383,6 +383,7 @@ function limpiarLibro(b, { parcial = false } = {}) {
     v.titulo = typeof b.titulo === 'string' && b.titulo.trim() ? b.titulo.replace(/\u0000/g, '').trim().slice(0, 300) : undefined;
   }
   if (tiene('comprado')) v.comprado = typeof b.comprado === 'boolean' ? b.comprado : undefined;
+  if (tiene('deseo')) v.deseo = typeof b.deseo === 'boolean' ? b.deseo : undefined;
   if (tiene('via_foto')) v.via_foto = typeof b.via_foto === 'boolean' ? b.via_foto : undefined;
   for (const k of ['color_lomo', 'color_tinta']) {
     if (tiene(k)) v[k] = typeof b[k] === 'string' && /^#[0-9a-f]{6}$/i.test(b[k]) ? b[k].toLowerCase()
@@ -554,7 +555,7 @@ module.exports = Object.assign(function estanteriaRoutes(app, pool, { auth, pued
         vals
       );
       const { usuario_id, ...libro } = rows[0]; // la estantería no necesita saber de quién es
-      registrar(req, 'libro_creado', { objeto: 'libro', objetoId: libro.id, detalle: { titulo: libro.titulo, via_foto: !!libro.via_foto } });
+      registrar(req, 'libro_creado', { objeto: 'libro', objetoId: libro.id, detalle: { titulo: libro.titulo, via_foto: !!libro.via_foto, ...(libro.deseo ? { deseo: true } : {}) } });
       res.status(201).json(libro);
     } catch (e) {
       console.error('crear libro:', e.message);

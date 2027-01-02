@@ -55,6 +55,7 @@ export async function api(ruta, { metodo = 'GET', body, token = getToken() } = {
 
 export const entrarApi = (usuario, contrasena) => api('/login', { metodo: 'POST', body: { usuario, contrasena }, token: '' });
 export const yoApi = () => api('/yo');
+export const guardarPerfilApi = (d) => api('/yo', { metodo: 'PUT', body: d });
 /** Al cambiar la contraseña se cierran las demás sesiones; esta sigue con el token nuevo. */
 export async function cambiarContrasenaApi(actual, nueva) {
   const r = await api('/yo/contrasena', { metodo: 'POST', body: { actual, nueva } });

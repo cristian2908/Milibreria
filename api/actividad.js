@@ -4,8 +4,8 @@
 
 const ACCIONES = new Set([
   'ingreso', 'ingreso_fallido', 'ingreso_pendiente', 'abrir_app',
-  'registro', 'correo_verificado', 'codigo_reenviado', 'clave_olvido', 'clave_restablecida', 'clave_cambiada',
-  'libro_creado', 'libro_editado', 'libro_borrado', 'lectura_fotos', 'lectura_lomos', 'busqueda_isbn',
+  'registro', 'correo_verificado', 'codigo_reenviado', 'clave_olvido', 'clave_restablecida', 'clave_cambiada', 'perfil_editado',
+  'libro_creado', 'libro_editado', 'libro_borrado', 'estante_ordenado', 'lectura_fotos', 'lectura_lomos', 'busqueda_isbn',
   'usuario_creado', 'usuario_editado', 'usuario_borrado', 'usuario_aprobado', 'usuario_rechazado',
   'usuario_bloqueado', 'usuario_desbloqueado', 'admin_libro_editado', 'admin_libro_borrado',
   'exportar_libros', 'exportar_actividad', 'ajustes_cambiados',

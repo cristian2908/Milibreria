@@ -13,7 +13,7 @@
 const crypto = require('crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
-const { contrasenaDebil, usuarioValido, COSTO_BCRYPT } = require('./auth');
+const { contrasenaDebil, usuarioValido, ciudadLimpia, COSTO_BCRYPT } = require('./auth');
 const { correoValido } = require('./correo');
 const { limitador } = require('./estanteria-routes');
 
@@ -154,6 +154,7 @@ module.exports = function registroRoutes(app, pool, { auth, correo, actividad, a
         await cli.query('BEGIN');
         u = await repo.crear({ usuario, nombre, rol: 'lector', hash }, cli);
         await repo.guardarCuenta(u.id, {
+          ciudad: ciudadLimpia(b.ciudad) || null,
           correo: email, correo_verificado: false, estado: 'pendiente', acepto_datos_en: new Date(),
         }, cli);
         await cli.query('COMMIT');

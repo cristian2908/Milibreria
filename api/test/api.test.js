@@ -102,7 +102,7 @@ test('instalación nueva: login, roles, libros propios y usuarios', opciones, as
     assert.ok(!('hash' in ok.json.usuario));
     admin = ok.json.token;
     const yo = await api('GET', '/api/yo', { token: admin });
-    assert.deepEqual(Object.keys(yo.json.usuario).sort(), ['correo', 'correoVerificado', 'creadoEn', 'estado', 'id', 'nombre', 'rol', 'ultimoAcceso', 'usuario']);
+    assert.deepEqual(Object.keys(yo.json.usuario).sort(), ['ciudad', 'correo', 'correoVerificado', 'creadoEn', 'estado', 'id', 'nombre', 'rol', 'ultimoAcceso', 'usuario']);
     assert.equal(yo.json.usuario.estado, 'activo'); // cuenta antigua (sin fila en «cuentas»): activa
   });
 
@@ -187,6 +187,55 @@ test('instalación nueva: login, roles, libros propios y usuarios', opciones, as
     assert.equal((await api('PUT', `/api/libros/${idLibro}`, { token: tokens.ana, body: { nada: 1 } })).status, 400);
     const { rows } = await db.pool.query('SELECT usuario_id FROM libros WHERE id = $1', [idLibro]);
     assert.notEqual(rows[0].usuario_id, 99);
+  });
+
+  await t.test('orden del estante: solo los propios, sin repetidos, y los nuevos al final', async () => {
+    const crear = async (titulo, extra = {}) => String((await api('POST', '/api/libros', { token: tokens.ana, body: { titulo, ...extra } })).json.id);
+    const a = String(idLibro), b = await crear('B'), c = await crear('C');
+    const titulos = async () => (await api('GET', '/api/libros', { token: tokens.ana })).json.map((l) => l.titulo);
+    const ordenar = (ids, token = tokens.ana) => api('PUT', '/api/libros/orden', { token, body: { ids } });
+    assert.equal((await ordenar([c, a, b])).status, 200);
+    assert.deepEqual(await titulos(), ['C', 'Natura', 'B']);
+    const d = await crear('D'); // entra al final
+    assert.deepEqual(await titulos(), ['C', 'Natura', 'B', 'D']);
+    assert.equal((await ordenar([b, a, c])).status, 200); // no nombra a D: queda al final
+    assert.deepEqual(await titulos(), ['B', 'Natura', 'C', 'D']);
+    assert.equal((await ordenar([c, b, a], tokens.beto)).status, 200); // libros ajenos: no cambia nada
+    assert.deepEqual(await titulos(), ['B', 'Natura', 'C', 'D']);
+    for (const malo of [[], [a, a], ['x'], 'hola', undefined, [1e12]]) assert.equal((await ordenar(malo)).status, 400);
+    assert.equal((await ordenar([a], tokens.lucia)).status, 403);
+    for (const id of [b, c, d]) await api('DELETE', `/api/libros/${id}`, { token: tokens.ana });
+  });
+
+  await t.test('lista de deseos: se crea sin portada, se completa y pasa al final de la estantería', async () => {
+    const r = await api('POST', '/api/libros', { token: tokens.ana, body: { titulo: 'La vorágine', deseo: true, quien: 'Una amiga', prio: 'alta', nota: 'Por la selva' } });
+    assert.equal(r.status, 201);
+    assert.deepEqual([r.json.deseo, r.json.quien, r.json.prio, r.json.nota, r.json.portada_url], [true, 'Una amiga', 'alta', 'Por la selva', '']);
+    const normal = (await api('GET', `/api/libros/${idLibro}`, { token: tokens.ana })).json;
+    assert.equal(normal.deseo, false); // los libros de siempre no son deseos
+    const cuenta = async () => (await api('GET', '/api/usuarios', { token: admin })).json.usuarios.find((u) => u.usuario === 'ana').libros;
+    assert.equal(await cuenta(), 1);
+    const editar = (body) => api('PUT', `/api/libros/${r.json.id}`, { token: tokens.ana, body });
+    assert.equal((await editar({ portada_url: '/portadas/v.jpg', orden_estante: 1 })).json.portada_url, '/portadas/v.jpg');
+    const ya = (await editar({ deseo: false })).json;
+    assert.deepEqual([ya.deseo, ya.orden_estante, ya.quien], [false, null, 'Una amiga']);
+    assert.equal(await cuenta(), 2);
+    assert.equal((await editar({ deseo: 'sí' })).status, 400);
+    await api('DELETE', `/api/libros/${r.json.id}`, { token: tokens.ana });
+  });
+
+  await t.test('ciudad: cada quien guarda la suya, el admin la ve y se puede borrar', async () => {
+    const poner = (ciudad, token = tokens.lucia) => api('PUT', '/api/yo', { token, body: { ciudad, rol: 'admin' } });
+    const r = await poner('  Bogotá \n <b>D.C.  ');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.usuario.ciudad, 'Bogotá b D.C.');
+    assert.equal(r.json.usuario.rol, 'lector'); // nada más cambia
+    const lista = (await api('GET', '/api/usuarios', { token: admin })).json.usuarios;
+    assert.equal(lista.find((u) => u.usuario === 'lucia').ciudad, 'Bogotá b D.C.');
+    assert.equal(lista.find((u) => u.usuario === 'ana').ciudad, '');
+    assert.equal((await poner('')).json.usuario.ciudad, '');
+    assert.equal((await poner(5)).status, 400);
+    assert.equal((await api('PUT', '/api/yo', { body: { ciudad: 'x' } })).status, 401);
   });
 
   await t.test('cambiar el rol o borrar un usuario aplica de inmediato a su sesión', async () => {
@@ -405,7 +454,7 @@ test('cuentas: registro con aprobación, correo, recuperación, bloqueo, maestro
     const m = [...enviados].reverse().find((x) => x.para === para && /\b\d{6}\b/.test(x.texto));
     return m ? /\b(\d{6})\b/.exec(m.texto)[1] : null;
   };
-  const MARIA = { nombre: 'María Gómez', usuario: 'maria', correo: 'Maria@Correo.co', contrasena: 'cometa-sobre-el-rio', acepto: true };
+  const MARIA = { nombre: 'María Gómez', ciudad: ' Cali <b> ', usuario: 'maria', correo: 'Maria@Correo.co', contrasena: 'cometa-sobre-el-rio', acepto: true };
   let tokMaria;
 
   await t.test('el registro empieza cerrado y solo el admin lo abre', async () => {
@@ -434,7 +483,7 @@ test('cuentas: registro con aprobación, correo, recuperación, bloqueo, maestro
     const r = await api('POST', '/api/registro', { body: MARIA });
     assert.equal(r.status, 201); assert.deepEqual(r.json, { ok: true, verificar: true });
     const u = await repo.porNombre('maria');
-    assert.equal(u.estado, 'pendiente'); assert.equal(u.correo, 'maria@correo.co'); assert.equal(u.rol, 'lector');
+    assert.equal(u.estado, 'pendiente'); assert.equal(u.correo, 'maria@correo.co'); assert.equal(u.ciudad, 'Cali b'); assert.equal(u.rol, 'lector');
     const codigo = codigoPara('maria@correo.co');
     assert.match(codigo, /^\d{6}$/);
     assert.ok(enviados.some((m) => m.para === 'jurado@correo.co' && /pidió una cuenta/.test(m.texto)));

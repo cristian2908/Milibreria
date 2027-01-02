@@ -21,6 +21,30 @@ function SpineBadges({ format, status, size, ink }) {
   );
 }
 
+/** Fondo del lomo: la foto real con un sombreado suave para el volumen, o su color. */
+export function spineBackground(book, spine) {
+  const dark = css(shade(spine, -0.28));
+  return book.spine
+    ? `linear-gradient(90deg, rgb(0 0 0 / .28) 0%, rgb(0 0 0 / 0) 16%, rgb(255 255 255 / .06) 50%, rgb(0 0 0 / 0) 84%, rgb(0 0 0 / .28) 100%), center / 100% 100% no-repeat url("${book.spine}"), ${css(spine)}`
+    : `linear-gradient(90deg, ${dark} 0%, ${css(spine)} 18%, ${css(shade(spine, 0.08))} 50%, ${css(spine)} 82%, ${dark} 100%)`;
+}
+
+/** Lo impreso en el lomo: título y autor (si no hay foto) y los indicadores de formato y estado. */
+export function SpineContent({ book, info, width }) {
+  const size = Math.max(8, Math.min(13, width * 0.42));
+  return (
+    <>
+      {book.spine ? null : (
+        <span className="bs-spine-text" style={{ fontSize: size, lineHeight: `${width}px` }}>
+          <span className="bs-spine-title">{book.title}</span>{' '}
+          <span className="bs-spine-author" style={{ fontSize: size * 0.82 }}>{book.author}</span>
+        </span>
+      )}
+      <SpineBadges format={normFormat(book.format)} status={normStatus(book.readStatus)} size={Math.max(6, Math.min(10, width - 4))} ink={css(info.text)} />
+    </>
+  );
+}
+
 /**
  * Un libro físico construido con caras: portada (con bisagra), cara interna de la
  * portada, primera página, contraportada, lomo, canto de páginas y cabeza.
@@ -86,10 +110,8 @@ function Book3D({ book, info, slot, coverWidth, target, dx, lift, pullZ, frontZ,
   const T = slot.width;
   const spine = info.spine;
   const ink = css(info.text);
-  const spineDark = shade(spine, -0.28);
   const format = normFormat(book.format);
   const status = normStatus(book.readStatus);
-  const badge = Math.max(6, Math.min(10, T - 4));
   const notes = Array.isArray(book.notes) ? book.notes : [];
   const summary = book.note || book.description || '';
 
@@ -114,7 +136,6 @@ function Book3D({ book, info, slot, coverWidth, target, dx, lift, pullZ, frontZ,
   const coverOpen = phase === 'inside';
   const coverTransition = `transform ${reducedMotion ? 1 : coverOpen ? DUR.open : DUR.close}ms cubic-bezier(.45,.05,.2,1)`;
 
-  const titleSize = Math.max(8, Math.min(13, T * 0.42));
   const label =
     phase === 'rest'
       ? t('book.pull', { title: book.title, author: book.author, format: t(`format.${format}`), status: t(`status.${status}`) })
@@ -236,21 +257,12 @@ function Book3D({ book, info, slot, coverWidth, target, dx, lift, pullZ, frontZ,
           className={`bs-face bs-spine${book.spine ? ' bs-spine-photo' : ''}`}
           style={{
             width: T, height: H, left: (W - T) / 2, color: ink,
-            // con foto del lomo: la foto real + un sombreado suave para el volumen
-            background: book.spine
-              ? `linear-gradient(90deg, rgb(0 0 0 / .28) 0%, rgb(0 0 0 / 0) 16%, rgb(255 255 255 / .06) 50%, rgb(0 0 0 / 0) 84%, rgb(0 0 0 / .28) 100%), center / 100% 100% no-repeat url("${book.spine}"), ${css(spine)}`
-              : `linear-gradient(90deg, ${css(spineDark)} 0%, ${css(spine)} 18%, ${css(shade(spine, 0.08))} 50%, ${css(spine)} 82%, ${css(spineDark)} 100%)`,
+            background: spineBackground(book, spine),
             transform: `rotateY(-90deg) translateZ(${W / 2}px)`,
             '--badge-bg': css(spine, 0.9),
           }}
         >
-          {book.spine ? null : (
-            <span className="bs-spine-text" style={{ fontSize: titleSize, lineHeight: `${T}px` }}>
-              <span className="bs-spine-title">{book.title}</span>{' '}
-              <span className="bs-spine-author" style={{ fontSize: titleSize * 0.82 }}>{book.author}</span>
-            </span>
-          )}
-          <SpineBadges format={format} status={status} size={badge} ink={ink} />
+          <SpineContent book={book} info={info} width={T} />
         </span>
 
         {/* Canto (bloque de páginas) */}

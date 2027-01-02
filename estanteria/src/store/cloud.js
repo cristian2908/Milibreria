@@ -62,18 +62,26 @@ export function fromDoc(snap) {
     isbn: String(d.isbn || ''),
     publisher: String(d.publisher || ''),
     order: Number(d.order) || 0,
+    wish: d.wish === true,
+    who: String(d.who || ''),
+    prio: String(d.prio || ''),
+    why: String(d.why || ''),
     demo: !!d.demo,
   };
 }
 
 /** Campos de la estantería que se guardan tal cual */
-const FIELDS = ['title', 'author', 'pages', 'description', 'note', 'format', 'readStatus', 'isbn', 'publisher', 'aspect', 'spineColor', 'spineInk'];
+const FIELDS = ['title', 'author', 'pages', 'description', 'note', 'format', 'readStatus', 'isbn', 'publisher', 'aspect', 'spineColor', 'spineInk', 'who', 'prio', 'why'];
 
 function cleanPatch(patch) {
   const out = {};
   for (const k of FIELDS) if (k in patch) out[k] = patch[k] ?? null;
   if ('notes' in patch) out.notes = normNotes(patch.notes);
   if ('categories' in patch) out.categories = normCategories(patch.categories);
+  if ('wish' in patch) out.wish = !!patch.wish;
+  if (Number.isFinite(patch.order)) out.order = patch.order;
+  // carátula nueva (coverAsset) o quitada (null)
+  if ('coverAsset' in patch) { out.coverAsset = patch.coverAsset; out.coverSpec = null; }
   if ('readStatus' in patch) out.readAt = patch.readStatus === 'leido' ? new Date().toISOString().slice(0, 10) : null;
   return out;
 }
@@ -100,7 +108,12 @@ export function subscribeBooks(cloud, onState) {
 const pending = new Map(); // id -> patch acumulado
 const running = new Map(); // id -> promesa en curso
 
-export function updateBook(cloud, id, patch) {
+export async function updateBook(cloud, id, patch) {
+  if ('cover' in patch) return queueUpdate(cloud, id, { ...patch, coverAsset: await uploadIfData(cloud, patch.cover) });
+  return queueUpdate(cloud, id, patch);
+}
+
+function queueUpdate(cloud, id, patch) {
   pending.set(id, { ...pending.get(id), ...cleanPatch(patch) });
   if (running.has(id)) return running.get(id);
   const run = (async () => {

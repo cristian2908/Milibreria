@@ -23,7 +23,7 @@ const ORDENES = {
 const COLS_CSV = [
   ['id', 'ID'], ['dueno', 'Usuario'], ['titulo', 'Título'], ['autor', 'Autor'], ['editorial', 'Editorial'],
   ['isbn', 'ISBN'], ['paginas', 'Páginas'], ['formato', 'Formato'], ['estado_lectura', 'Estado de lectura'],
-  ['leido_en', 'Leído el'], ['categorias', 'Categorías'], ['descripcion', 'Descripción'], ['nota_resumen', 'Nota'],
+  ['deseo', 'En lista de deseos'], ['quien', 'Recomendado por'], ['leido_en', 'Leído el'], ['categorias', 'Categorías'], ['descripcion', 'Descripción'], ['nota_resumen', 'Nota'],
   ['fecha', 'Agregado el'],
 ];
 
@@ -146,7 +146,7 @@ module.exports = function adminRoutes(app, pool, { auth, cfg, actividad, ajustes
         }, null, 2));
       }
       res.set('Content-Disposition', `attachment; filename="mi-biblioteca-libros-${hoy()}.csv"`);
-      res.type('text/csv; charset=utf-8').send(csv(COLS_CSV.map(([, t]) => t), rows.map((r) => COLS_CSV.map(([c]) => (c === 'leido_en' ? dia(r[c]) : r[c])))));
+      res.type('text/csv; charset=utf-8').send(csv(COLS_CSV.map(([, t]) => t), rows.map((r) => COLS_CSV.map(([c]) => (c === 'leido_en' ? dia(r[c]) : c === 'deseo' ? (r[c] ? 'Sí' : 'No') : r[c])))));
     } catch (e) { error500(res, 'exportar', e); }
   });
 
@@ -208,8 +208,8 @@ module.exports = function adminRoutes(app, pool, { auth, cfg, actividad, ajustes
                       AND accion IN ('ingreso', 'abrir_app', 'ingreso_fallido')`),
         pool.query(`SELECT count(*)::int AS total,
                       count(*) FILTER (WHERE estado_lectura = 'leido')::int AS leidos,
-                      count(*) FILTER (WHERE fecha > now() - interval '30 days')::int AS nuevos30 FROM libros`),
-        pool.query(`SELECT ${dueno}, count(*)::int AS n ${conDueno} GROUP BY 1 ORDER BY n DESC LIMIT 10`),
+                      count(*) FILTER (WHERE fecha > now() - interval '30 days')::int AS nuevos30 FROM libros WHERE NOT deseo`),
+        pool.query(`SELECT ${dueno}, count(*)::int AS n ${conDueno} WHERE NOT l.deseo GROUP BY 1 ORDER BY n DESC LIMIT 10`),
         pool.query(`SELECT to_char(d, 'YYYY-MM-DD') AS dia,
                       count(DISTINCT a.usuario_id) FILTER (WHERE a.accion IN ('ingreso', 'abrir_app'))::int AS usuarios,
                       count(a.id) FILTER (WHERE a.accion = 'libro_creado')::int AS libros,
